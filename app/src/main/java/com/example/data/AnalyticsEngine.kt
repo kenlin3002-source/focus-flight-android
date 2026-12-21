@@ -25,10 +25,12 @@ data class LogbookKpis(
     val flights: Int,
     val totalMinutes: Int,
     val totalHours: Double,
+    val totalWallSec: Int,
     val distanceKm: Int,
     val distanceNm: Int,
     val uniqueAirports: Int,
     val uniqueCountries: Int,
+    val uniqueAirlines: Int,
     val avgFocusScore: Int?,
     val ratedCount: Int
 )
@@ -54,7 +56,8 @@ data class CategoryBreakdownItem(
     val icon: String,
     val minutes: Int,
     val flights: Int,
-    val share: Double
+    val share: Double,
+    val avgScore: Int? = null
 )
 
 data class ScoreTierBucket(
@@ -158,21 +161,25 @@ object AnalyticsEngine {
 
     fun computeKpis(records: List<FlightLogRecord>): LogbookKpis {
         var totalMin = 0
+        var totalWall = 0
         var totalKm = 0
         var totalNm = 0
         val airports = HashSet<String>()
         val countries = HashSet<String>()
+        val airlines = HashSet<String>()
         var scoreSum = 0
         var scoreCount = 0
 
         for (r in records) {
             totalMin += r.blockDurationMin
+            totalWall += r.actualWallSec
             totalKm += r.distanceKm
             totalNm += r.distanceNm
             airports.add(r.originIata)
             airports.add(r.destIata)
             if (r.originCountry.isNotBlank()) countries.add(r.originCountry)
             if (r.destCountry.isNotBlank()) countries.add(r.destCountry)
+            if (r.airlineIata.isNotBlank()) airlines.add(r.airlineIata)
             if (r.focusScore != null) {
                 scoreSum += r.focusScore
                 scoreCount++
@@ -183,10 +190,12 @@ object AnalyticsEngine {
             flights = records.size,
             totalMinutes = totalMin,
             totalHours = totalMin / 60.0,
+            totalWallSec = totalWall,
             distanceKm = totalKm,
             distanceNm = totalNm,
             uniqueAirports = airports.size,
             uniqueCountries = countries.size,
+            uniqueAirlines = airlines.size,
             avgFocusScore = if (scoreCount > 0) (scoreSum.toDouble() / scoreCount).roundToInt() else null,
             ratedCount = scoreCount
         )
@@ -195,7 +204,7 @@ object AnalyticsEngine {
     fun buildPeriodSeries(records: List<FlightLogRecord>, bounds: PeriodBounds, lang: AppLang): List<PeriodBarPoint> {
         return when (bounds.period) {
             AnalyticsPeriod.WEEK -> {
-                val labels = if (lang == AppLang.EN) listOf("M", "T", "W", "T", "F", "S", "S")
+                val labels = if (lang == AppLang.EN) listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
                 else listOf("一", "二", "三", "四", "五", "六", "日")
                 val mins = IntArray(7)
                 val cnts = IntArray(7)
@@ -207,15 +216,16 @@ object AnalyticsEngine {
                 labels.mapIndexed { i, lbl -> PeriodBarPoint(lbl, mins[i], cnts[i]) }
             }
             AnalyticsPeriod.MONTH -> {
-                val mins = IntArray(5)
-                val cnts = IntArray(5)
+                val ranges = listOf("1-5", "6-10", "11-15", "16-20", "21-25", "26+")
+                val mins = IntArray(6)
+                val cnts = IntArray(6)
                 for (r in records) {
                     val dom = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone).dayOfMonth
-                    val idx = ((dom - 1) / 7).coerceIn(0, 4)
+                    val idx = ((dom - 1) / 5).coerceIn(0, 5)
                     mins[idx] += r.blockDurationMin
                     cnts[idx]++
                 }
-                (0..4).map { i -> PeriodBarPoint("W${i + 1}", mins[i], cnts[i]) }
+                ranges.mapIndexed { i, lbl -> PeriodBarPoint(lbl, mins[i], cnts[i]) }
             }
             AnalyticsPeriod.YEAR -> {
                 val mins = IntArray(12)
@@ -228,13 +238,22 @@ object AnalyticsEngine {
                 (0..11).map { i -> PeriodBarPoint("${i + 1}", mins[i], cnts[i]) }
             }
             AnalyticsPeriod.ALL -> {
-                val grouped = records.groupBy {
-                    Instant.ofEpochMilli(parseEpochMs(it.completedAtIso)).atZone(zone).format(DateTimeFormatter.ofPattern("yy/MM"))
-                }.toSortedMap()
-                val entries = grouped.entries.toList().takeLast(8)
-                if (entries.isEmpty()) listOf(PeriodBarPoint("--", 0, 0))
-                else entries.map { (lbl, list) ->
-                    PeriodBarPoint(lbl, list.sumOf { it.blockDurationMin }, list.size)
+                val today = LocalDate.now(zone)
+                val months = (5 downTo 0).map { offset -> today.withDayOfMonth(1).minusMonths(offset.toLong()) }
+                val map = months.associateWith { intArrayOf(0, 0) }
+                for (r in records) {
+                    val zdt = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone)
+                    val key = LocalDate.of(zdt.year, zdt.monthValue, 1)
+                    map[key]?.let {
+                        it[0] += r.blockDurationMin
+                        it[1] += 1
+                    }
+                }
+                val fmtEn = DateTimeFormatter.ofPattern("MMM")
+                months.map { d ->
+                    val arr = map[d]!!
+                    val lbl = if (lang == AppLang.EN) d.format(fmtEn) else "${d.monthValue}月"
+                    PeriodBarPoint(lbl, arr[0], arr[1])
                 }
             }
         }
@@ -267,20 +286,29 @@ object AnalyticsEngine {
         }
     }
 
-    fun buildCategoryBreakdown(records: List<FlightLogRecord>, lang: AppLang): List<CategoryBreakdownItem> {
+    fun buildCategoryBreakdown(
+        records: List<FlightLogRecord>,
+        lang: AppLang,
+        liveTags: List<FocusTag> = emptyList()
+    ): List<CategoryBreakdownItem> {
         val totalMin = records.sumOf { it.blockDurationMin }.coerceAtLeast(1)
+        val tagMap = liveTags.associateBy { it.id }
         return records.groupBy { it.tagId.ifBlank { "focus" } }
             .map { (tagId, list) ->
                 val sample = list.first()
+                val live = tagMap[tagId]
                 val mins = list.sumOf { it.blockDurationMin }
+                val rated = list.mapNotNull { it.focusScore }
+                val avg = if (rated.isNotEmpty()) rated.average().roundToInt() else null
                 CategoryBreakdownItem(
                     tagId = tagId,
-                    label = Strings.tagDisplayName(lang, tagId, sample.tagLabel),
-                    color = sample.tagColor.ifBlank { "#0A84FF" },
-                    icon = sample.tagIcon.ifBlank { "✦" },
+                    label = Strings.tagDisplayName(lang, tagId, live?.name ?: sample.tagLabel),
+                    color = (live?.color ?: sample.tagColor).ifBlank { "#F2AD84" },
+                    icon = (live?.icon ?: sample.tagIcon).ifBlank { "target" },
                     minutes = mins,
                     flights = list.size,
-                    share = mins.toDouble() / totalMin
+                    share = mins.toDouble() / totalMin,
+                    avgScore = avg
                 )
             }
             .sortedByDescending { it.minutes }
@@ -295,10 +323,10 @@ object AnalyticsEngine {
         val c0 = rated.count { (it.focusScore ?: 0) < 50 }
 
         val tiers = listOf(
-            ScoreTierBucket(Strings.t(lang, "analytics.tier.90"), "#30D158", c90, c90.toDouble() / total),
-            ScoreTierBucket(Strings.t(lang, "analytics.tier.75"), "#38BDF8", c75, c75.toDouble() / total),
-            ScoreTierBucket(Strings.t(lang, "analytics.tier.50"), "#FF9F0A", c50, c50.toDouble() / total),
-            ScoreTierBucket(Strings.t(lang, "analytics.tier.0"), "#FF453A", c0, c0.toDouble() / total)
+            ScoreTierBucket(Strings.t(lang, "analytics.tier.90"), "#83D9A6", c90, c90.toDouble() / total),
+            ScoreTierBucket(Strings.t(lang, "analytics.tier.75"), "#77C9DC", c75, c75.toDouble() / total),
+            ScoreTierBucket(Strings.t(lang, "analytics.tier.50"), "#F4C07A", c50, c50.toDouble() / total),
+            ScoreTierBucket(Strings.t(lang, "analytics.tier.0"), "#EE8980", c0, c0.toDouble() / total)
         )
 
         val trend = rated.sortedBy { parseEpochMs(it.completedAtIso) }
@@ -369,12 +397,12 @@ object AnalyticsEngine {
 
     fun computePilotRank(totalHours: Double): PilotRank {
         val ranks = listOf(
-            Triple(0.0, "實習飛官", "Student Pilot"),
-            Triple(2.0, "副駕駛", "Second Officer"),
-            Triple(10.0, "正副駕駛", "First Officer"),
-            Triple(30.0, "機長", "Captain"),
-            Triple(80.0, "資深機長", "Senior Captain"),
-            Triple(200.0, "總機師", "Chief Pilot")
+            Triple(0.0, "見習飛官", "Cadet"),
+            Triple(5.0, "二副", "Second Officer"),
+            Triple(15.0, "副機長", "First Officer"),
+            Triple(40.0, "機長", "Captain"),
+            Triple(100.0, "資深機長", "Senior Captain"),
+            Triple(250.0, "總機師", "Chief Pilot")
         )
         var currentIdx = 0
         for (i in ranks.indices) {
@@ -385,6 +413,7 @@ object AnalyticsEngine {
         val progress = if (next == null) 1.0
         else ((totalHours - curr.first) / (next.first - curr.first)).coerceIn(0.0, 1.0)
         return PilotRank(
+            level = currentIdx + 1,
             minHours = curr.first,
             nextHours = next?.first,
             titleZh = curr.second,

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,8 +67,8 @@ fun LogbookScreen(
     val todBuckets = remember(periodRecords, lang) {
         AnalyticsEngine.buildTimeOfDayBuckets(periodRecords, lang)
     }
-    val categories = remember(periodRecords, lang) {
-        AnalyticsEngine.buildCategoryBreakdown(periodRecords, lang)
+    val categories = remember(periodRecords, lang, ui.account.tags) {
+        AnalyticsEngine.buildCategoryBreakdown(periodRecords, lang, ui.account.tags)
     }
     val (scoreTiers, scoreTrend) = remember(periodRecords, lang) {
         AnalyticsEngine.buildScoreAnalysis(periodRecords, lang)
@@ -81,6 +84,8 @@ fun LogbookScreen(
                 r.destCity.lowercase().contains(q) ||
                 r.flightNumber.lowercase().contains(q) ||
                 r.airlineName.lowercase().contains(q) ||
+                r.airlineZh.lowercase().contains(q) ||
+                r.aircraftName.lowercase().contains(q) ||
                 r.tagLabel.lowercase().contains(q) ||
                 r.focusGoal.lowercase().contains(q)
         }
@@ -91,7 +96,7 @@ fun LogbookScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
+            .padding(top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header + Period Segmented Control
@@ -101,18 +106,15 @@ fun LogbookScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(Strings.t(lang, "logbook.kicker"), style = MaterialTheme.typography.labelSmall, color = palette.accent)
-                    Text(Strings.t(lang, "logbook.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                }
+                Text(Strings.t(lang, "logbook.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
                 val rank = remember(ui.logbook) {
                     val totalHrs = ui.logbook.sumOf { it.blockDurationMin } / 60.0
                     AnalyticsEngine.computePilotRank(totalHrs)
                 }
                 IosBadgePill(
-                    text = rank.title(lang),
-                    color = palette.textPrimary,
-                    background = Color.White.copy(alpha = 0.12f)
+                    text = "LV.${rank.level} · ${rank.title(lang)}",
+                    color = palette.accent,
+                    mono = true
                 )
             }
 
@@ -128,7 +130,6 @@ fun LogbookScreen(
                 modifier = Modifier.testTag("logbook_period_segmented")
             )
 
-            // Period Date Navigation
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -162,14 +163,55 @@ fun LogbookScreen(
             }
         }
 
-        // Provit-Style Hero Summary Glass Card (Large Tabular Focus Metric + Multi-Segment Ring + 3 Inline Progress Bars)
-        ProvitHeroSummaryCard(
-            kpis = kpis,
-            categories = categories,
-            lang = lang
-        )
+        // Provit-Style Hero Summary Glass Card
+        ProvitHeroSummaryCard(kpis = kpis, categories = categories, lang = lang)
 
-        // Provit-Style Luminous Warm Gradient Focus Score Card (5-Segment Meter + High-Contrast Dark Ink)
+        // 2-Column Compact Bento KPI Row (Airports/Countries + Airlines/Tracked Wall Time)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IosGlassCard(
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(15.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(Strings.t(lang, "logbook.kpi.airports"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${kpis.uniqueAirports} / ${kpis.uniqueCountries}",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = Strings.t(lang, "logbook.kpi.airlines", mapOf("count" to kpis.uniqueAirlines)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary
+                )
+            }
+            IosGlassCard(
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(15.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(Strings.t(lang, "logbook.kpi.dist"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${kpis.distanceKm} km",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${kpis.distanceNm} nm",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    color = palette.textSecondary
+                )
+            }
+        }
+
+        // Provit-Style Warm Gradient Focus Score Card
         ProvitFocusScoreCard(
             avgScore = kpis.avgFocusScore,
             flightsCount = kpis.flights,
@@ -179,7 +221,7 @@ fun LogbookScreen(
         if (periodRecords.isEmpty()) {
             IosGlassCard(contentPadding = PaddingValues(22.dp)) {
                 Text(Strings.t(lang, "logbook.empty.title"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(Strings.t(lang, "logbook.empty.sub"), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 Spacer(Modifier.height(14.dp))
                 IosPrimaryButton(
@@ -192,7 +234,7 @@ fun LogbookScreen(
             // Focus Rhythm + Time of Day
             IosGlassCard {
                 Text(Strings.t(lang, "logbook.chart.rhythmTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 PeriodBarChart(points = periodBars, emptyLabel = Strings.t(lang, "logbook.chart.noData"))
                 Spacer(Modifier.height(14.dp))
                 IosInsetDivider(0.dp)
@@ -202,7 +244,7 @@ fun LogbookScreen(
                 TimeOfDayBars(buckets = todBuckets)
             }
 
-            // Category Donut Chart
+            // Category Breakdown Donut
             IosGlassCard {
                 Text(Strings.t(lang, "logbook.chart.catTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                 Spacer(Modifier.height(12.dp))
@@ -214,7 +256,7 @@ fun LogbookScreen(
                 )
             }
 
-            // 0-100 Focus Score Trend & Tiers
+            // Smooth Bezier Focus Score Trend & Tiers
             IosGlassCard {
                 Text(Strings.t(lang, "logbook.chart.scoreTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                 Spacer(Modifier.height(12.dp))
@@ -233,10 +275,9 @@ fun LogbookScreen(
                     RadarMapCanvas(
                         worldPolygons = ui.db.worldPolygons,
                         logbookRoutes = periodRecords,
-                        accentColor = palette.accent,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
+                            .height(206.dp)
                     )
                 }
             }
@@ -254,29 +295,37 @@ fun LogbookScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.glassBorder,
-                        focusedContainerColor = palette.glassInput,
-                        unfocusedContainerColor = palette.glassInput,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = palette.tonalFill,
+                        unfocusedContainerColor = palette.tonalFill,
                         focusedTextColor = palette.textPrimary,
                         unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
-                filteredRecords.forEachIndexed { idx, rec ->
-                    FlightRecordRow(
-                        record = rec,
-                        db = ui.db,
-                        lang = lang,
-                        onClick = { vm.openTicketDetail(rec) }
+                if (filteredRecords.isEmpty()) {
+                    Text(
+                        text = Strings.t(lang, "logbook.list.noMatch"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textMuted,
+                        modifier = Modifier.padding(vertical = 12.dp)
                     )
-                    if (idx < filteredRecords.lastIndex) IosInsetDivider(50.dp)
+                } else {
+                    filteredRecords.forEachIndexed { idx, rec ->
+                        FlightRecordRow(
+                            record = rec,
+                            db = ui.db,
+                            lang = lang,
+                            onClick = { vm.openTicketDetail(rec) }
+                        )
+                        if (idx < filteredRecords.lastIndex) IosInsetDivider(48.dp)
+                    }
                 }
             }
         }
     }
 
-    // Boarding Stub Detail Sheet (Edit 0-100 Score, Tag, Goal or Delete)
     val detail = ui.selectedTicketDetail
     if (detail != null) {
         TicketDetailSheet(
@@ -298,9 +347,11 @@ private fun ProvitHeroSummaryCard(
     lang: AppLang
 ) {
     val palette = LocalLiquidPalette.current
+    val ringColors = listOf(palette.accent, palette.accentSecondary, palette.sliderLow, palette.semanticAmber)
+
     IosGlassCard(
         elevated = true,
-        cornerRadius = 28.dp,
+        cornerRadius = 26.dp,
         contentPadding = PaddingValues(18.dp)
     ) {
         Row(
@@ -312,18 +363,14 @@ private fun ProvitHeroSummaryCard(
                 Text(
                     text = Strings.t(lang, "logbook.chart.totalFocus"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary
+                    color = palette.textMuted
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val heroNum = if (kpis.totalMinutes >= 60) {
-                        "%.1f".format(kpis.totalHours)
-                    } else {
-                        "${kpis.totalMinutes}"
-                    }
+                    val heroNum = if (kpis.totalMinutes >= 60) "%.1f".format(kpis.totalHours) else "${kpis.totalMinutes}"
                     val heroUnit = if (kpis.totalMinutes >= 60) {
                         if (lang == AppLang.EN) "hrs" else "小時"
                     } else {
@@ -331,38 +378,34 @@ private fun ProvitHeroSummaryCard(
                     }
                     Text(
                         text = heroNum,
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 40.sp,
-                            fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 42.sp),
                         color = palette.textPrimary
                     )
                     Text(
                         text = heroUnit,
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textSecondary,
-                        modifier = Modifier.padding(bottom = 7.dp)
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
                 }
+                val trackedSub = if (kpis.totalWallSec > 0) " · ${AviationEngine.formatHms(kpis.totalWallSec)}" else ""
                 Text(
-                    text = "${kpis.flights} ${Strings.t(lang, "logbook.kpi.flights")} · ${kpis.distanceNm} nm",
+                    text = "${kpis.flights} ${Strings.t(lang, "logbook.kpi.flights")}$trackedSub",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
                     color = palette.textMuted
                 )
             }
 
-            // Provit-inspired soft multi-segment circular gauge with frosted center orb
             Box(
-                modifier = Modifier.size(76.dp),
+                modifier = Modifier.size(72.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeW = 7.dp.toPx()
+                    val strokeW = 6.5.dp.toPx()
                     val inset = strokeW / 2f
                     val arcSize = Size(size.width - strokeW, size.height - strokeW)
                     drawArc(
-                        color = Color.White.copy(alpha = 0.10f),
+                        color = palette.tonalFill,
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -372,27 +415,27 @@ private fun ProvitHeroSummaryCard(
                     )
                     if (categories.isNotEmpty()) {
                         var startAngle = -90f
-                        val gap = if (categories.size > 1) 12f else 0f
-                        categories.take(4).forEach { cat ->
-                            val sweep = (cat.share * 360.0).toFloat().coerceAtLeast(10f)
+                        val gap = if (categories.size > 1) 10f else 0f
+                        val totalShare = categories.take(4).sumOf { it.share }.coerceAtLeast(1e-4)
+                        categories.take(4).forEachIndexed { i, cat ->
+                            val raw = ((cat.share / totalShare) * 360.0).toFloat()
                             drawArc(
-                                color = parseHexColor(cat.color, palette.accent),
+                                color = ringColors[i % ringColors.size],
                                 startAngle = startAngle,
-                                sweepAngle = (sweep - gap).coerceAtLeast(4f),
+                                sweepAngle = (raw - gap).coerceAtLeast(4f),
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = arcSize,
                                 style = Stroke(width = strokeW, cap = StrokeCap.Round)
                             )
-                            startAngle += sweep
+                            startAngle += raw
                         }
                     } else {
-                        val ringColors = listOf(palette.sliderLow, palette.sliderMid, palette.sliderHigh)
-                        ringColors.forEachIndexed { i, col ->
+                        listOf(palette.sliderLow, palette.accent, palette.accentSecondary).forEachIndexed { i, col ->
                             drawArc(
                                 color = col.copy(alpha = 0.55f),
                                 startAngle = -90f + i * 120f,
-                                sweepAngle = 98f,
+                                sweepAngle = 96f,
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = arcSize,
@@ -401,101 +444,13 @@ private fun ProvitHeroSummaryCard(
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${kpis.flights}",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = palette.textPrimary
-                    )
-                }
+                Text(
+                    text = "${kpis.flights}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary
+                )
             }
         }
-
-        Spacer(Modifier.height(16.dp))
-
-        // 3-column Provit-style horizontal mini metric bars
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ProvitMiniMetricBar(
-                label = Strings.t(lang, "logbook.kpi.flights"),
-                value = "${kpis.flights}",
-                progress = (kpis.flights / 12f).coerceIn(0.08f, 1f),
-                barColor = palette.sliderLow,
-                modifier = Modifier.weight(1f)
-            )
-            ProvitMiniMetricBar(
-                label = Strings.t(lang, "logbook.kpi.dist"),
-                value = "${kpis.distanceKm} km",
-                progress = (kpis.distanceKm / 10000f).coerceIn(0.08f, 1f),
-                barColor = palette.sliderMid,
-                modifier = Modifier.weight(1f)
-            )
-            ProvitMiniMetricBar(
-                label = Strings.t(lang, "logbook.kpi.airports"),
-                value = "${kpis.uniqueAirports}/${kpis.uniqueCountries}",
-                progress = (kpis.uniqueAirports / 10f).coerceIn(0.08f, 1f),
-                barColor = palette.sliderHigh,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProvitMiniMetricBar(
-    label: String,
-    value: String,
-    progress: Float,
-    barColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-            color = palette.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(barColor)
-            )
-        }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = MonoFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp
-            ),
-            color = palette.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -512,26 +467,19 @@ private fun ProvitFocusScoreCard(
     val tierTitle = if (avgScore != null) {
         AnalyticsEngine.scoreTierLabel(avgScore, lang).uppercase()
     } else {
-        if (lang == AppLang.EN) "READY TO FLY" else "尚無評分"
+        Strings.t(lang, "logbook.kpi.scoreNone")
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(palette.heroCardStart, palette.heroCardMid, palette.heroCardEnd),
                     start = Offset(0f, 0f),
                     end = Offset(900f, 450f)
                 )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.22f))
-                ),
-                shape = RoundedCornerShape(28.dp)
             )
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
@@ -543,10 +491,7 @@ private fun ProvitFocusScoreCard(
             ) {
                 Text(
                     text = Strings.t(lang, "logbook.kpi.score").uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold),
                     color = ink.copy(alpha = 0.72f)
                 )
                 Box(
@@ -557,10 +502,7 @@ private fun ProvitFocusScoreCard(
                 ) {
                     Text(
                         text = if (avgScore != null) "$avgScore / 100" else "-- / 100",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
                         color = Color(0xFFFAF8F4)
                     )
                 }
@@ -573,24 +515,19 @@ private fun ProvitFocusScoreCard(
             ) {
                 Text(
                     text = tierTitle,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = MonoFont,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    ),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
                     color = ink
                 )
                 if (flightsCount > 0) {
                     Text(
                         text = "$flightsCount ${Strings.t(lang, "logbook.kpi.flights")}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = ink.copy(alpha = 0.66f),
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        color = ink.copy(alpha = 0.65f),
+                        modifier = Modifier.padding(bottom = 3.dp)
                     )
                 }
             }
 
-            // 5-segment Provit horizontal pill meter
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -601,7 +538,7 @@ private fun ProvitFocusScoreCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(8.dp)
+                            .height(7.dp)
                             .clip(CircleShape)
                             .background(
                                 when {
@@ -612,22 +549,6 @@ private fun ProvitFocusScoreCard(
                             )
                     )
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (lang == AppLang.EN) "Distracted" else "分心",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = ink.copy(alpha = 0.58f)
-                )
-                Text(
-                    text = if (lang == AppLang.EN) "Deep Flow" else "極度專注",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = ink.copy(alpha = 0.58f)
-                )
             }
         }
     }
@@ -657,7 +578,7 @@ fun FlightRecordRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        AirlineLogoBadge(record.airlineIata, record.airlineColor, db, size = 38.dp)
+        AirlineLogoBadge(record.airlineIata, record.airlineColor, db, size = 36.dp)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -678,16 +599,20 @@ fun FlightRecordRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                FocusTagIcon(
-                    tagId = record.tagId,
-                    iconKey = record.tagIcon,
-                    tint = palette.textSecondary,
-                    size = 13.dp
-                )
+                FocusTagIcon(tagId = record.tagId, iconKey = record.tagIcon, tint = palette.textSecondary, size = 13.dp)
                 Text(
                     text = "${Strings.tagDisplayName(lang, record.tagId, record.tagLabel)} · ${AviationEngine.formatDurationCompact(record.blockDurationMin)} · ${record.distanceKm} km",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (record.focusGoal.isNotBlank()) {
+                Text(
+                    text = record.focusGoal,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.accent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -698,15 +623,13 @@ fun FlightRecordRow(
                 color = palette.textMuted
             )
         }
-        Column(horizontalAlignment = Alignment.End) {
-            val sc = record.focusScore
-            IosBadgePill(
-                text = sc?.toString() ?: "--",
-                color = if (sc != null) palette.textPrimary else palette.textMuted,
-                background = if (sc != null) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.06f),
-                mono = true
-            )
-        }
+        val sc = record.focusScore
+        IosBadgePill(
+            text = sc?.toString() ?: "--",
+            color = if (sc != null) palette.textPrimary else palette.textMuted,
+            background = palette.tonalFill,
+            mono = true
+        )
     }
 }
 
@@ -725,136 +648,186 @@ fun TicketDetailSheet(
     var score by remember(record.id) { mutableIntStateOf(record.focusScore ?: 85) }
     var selectedTagId by remember(record.id) { mutableStateOf(record.tagId) }
     var goal by remember(record.id) { mutableStateOf(record.focusGoal) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.sheetBg,
-        dragHandle = { IosSheetGrabber() },
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        containerColor = Color.Transparent,
+        scrimColor = Color.Black.copy(alpha = if (palette.isDark) 0.56f else 0.34f),
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AirlineLogoBadge(record.airlineIata, record.airlineColor, db, size = 36.dp)
-                    Column {
-                        Text(Strings.t(lang, "td.kicker"), style = MaterialTheme.typography.labelSmall, color = palette.accent)
-                        Text(
-                            "${record.originIata} → ${record.destIata} · ${record.flightNumber}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont),
-                            color = palette.textPrimary
-                        )
-                    }
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = Strings.t(lang, "td.delete"), tint = palette.semanticRed)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(Strings.t(lang, "td.scoreLabel"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-                IosBadgePill(
-                    text = "$score · ${AnalyticsEngine.scoreTierLabel(score, lang)}",
-                    color = palette.textPrimary,
-                    background = palette.accentSoft,
-                    mono = true
-                )
-            }
-            LiquidGlassFatSlider(
-                value = score.toFloat(),
-                valueRange = 0f..100f,
-                stepSize = 1f,
-                onValueChange = { score = it.roundToInt() },
-                leadingLabel = "0",
-                trailingLabel = "$score / 100",
-                tickCount = 5
-            )
-
-            Text(Strings.t(lang, "td.tagLabel"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                tags.forEach { t ->
-                    val isSel = t.id == selectedTagId
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(if (isSel) palette.accentSoft else Color.White.copy(alpha = 0.06f))
-                            .border(0.85.dp, if (isSel) palette.accent else palette.glassBorder, CircleShape)
-                            .iosPressClickable { selectedTagId = t.id }
-                            .padding(horizontal = 13.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FocusTagIcon(
-                            tagId = t.id,
-                            iconKey = t.icon,
-                            tint = if (isSel) palette.accent else palette.textSecondary,
-                            size = 14.dp
-                        )
-                        Text(
-                            Strings.tagDisplayName(lang, t.id, t.name),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSel) palette.textPrimary else palette.textSecondary
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = goal,
-                onValueChange = { goal = it.take(180) },
-                label = { Text(Strings.t(lang, "td.goalLabel")) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.glassBorder,
-                    focusedContainerColor = palette.glassInput,
-                    unfocusedContainerColor = palette.glassInput,
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            IosPrimaryButton(
-                text = Strings.t(lang, "td.save"),
-                onClick = {
-                    val chosenTag = tags.firstOrNull { it.id == selectedTagId }
-                    onSave(
-                        record.copy(
-                            focusScore = score,
-                            focusGoal = goal,
-                            tagId = chosenTag?.id ?: record.tagId,
-                            tagLabel = chosenTag?.name ?: record.tagLabel,
-                            tagColor = chosenTag?.color ?: record.tagColor,
-                            tagIcon = chosenTag?.icon ?: record.tagIcon
-                        )
-                    )
-                },
+        IosGlassSheetSurface {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-            )
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IosSheetGrabber()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AirlineLogoBadge(record.airlineIata, record.airlineColor, db, size = 36.dp)
+                        Column {
+                            Text(Strings.t(lang, "td.kicker"), style = MaterialTheme.typography.labelSmall, color = palette.accent)
+                            Text(
+                                "${record.originIata} → ${record.destIata} · ${record.flightNumber}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary
+                            )
+                        }
+                    }
+                    IconButton(onClick = { confirmDelete = true }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = Strings.t(lang, "td.delete"), tint = palette.semanticRed)
+                    }
+                }
+
+                // 4 Metadata Tiles (restored from Web Ticket Detail!)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailMetaTile(Strings.t(lang, "arrival.mDur"), AviationEngine.formatDurationCompact(record.blockDurationMin), Modifier.weight(1f))
+                    DetailMetaTile(Strings.t(lang, "arrival.mDist"), "${record.distanceKm} km", Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailMetaTile(Strings.t(lang, "arrival.mAc"), "${record.aircraftCode} · ${record.seat}", Modifier.weight(1f))
+                    DetailMetaTile(Strings.t(lang, "arrival.mMode"), AviationEngine.formatHms(record.actualWallSec), Modifier.weight(1f))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(Strings.t(lang, "td.scoreLabel"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                    IosBadgePill(
+                        text = "$score · ${AnalyticsEngine.scoreTierLabel(score, lang)}",
+                        color = palette.accent,
+                        mono = true
+                    )
+                }
+                LiquidGlassFatSlider(
+                    value = score.toFloat(),
+                    valueRange = 0f..100f,
+                    stepSize = 1f,
+                    onValueChange = { score = it.roundToInt() },
+                    leadingLabel = "0",
+                    trailingLabel = "$score / 100",
+                    tickCount = 5
+                )
+
+                Text(Strings.t(lang, "td.tagLabel"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tags.forEach { t ->
+                        val isSel = t.id == selectedTagId
+                        LiquidTonalSurface(
+                            selected = isSel,
+                            cornerRadius = 999.dp,
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+                            onClick = { selectedTagId = t.id }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FocusTagIcon(
+                                    tagId = t.id,
+                                    iconKey = t.icon,
+                                    tint = if (isSel) palette.accent else palette.textSecondary,
+                                    size = 14.dp
+                                )
+                                Text(
+                                    Strings.tagDisplayName(lang, t.id, t.name),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSel) palette.textPrimary else palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = goal,
+                    onValueChange = { goal = it.take(180) },
+                    label = { Text(Strings.t(lang, "td.goalLabel")) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = palette.tonalFill,
+                        unfocusedContainerColor = palette.tonalFill,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                IosPrimaryButton(
+                    text = Strings.t(lang, "td.save"),
+                    onClick = {
+                        val chosenTag = tags.firstOrNull { it.id == selectedTagId }
+                        onSave(
+                            record.copy(
+                                focusScore = score,
+                                focusGoal = goal,
+                                tagId = chosenTag?.id ?: record.tagId,
+                                tagLabel = chosenTag?.name ?: record.tagLabel,
+                                tagColor = chosenTag?.color ?: record.tagColor,
+                                tagIcon = chosenTag?.icon ?: record.tagIcon
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = palette.sheetBg,
+            title = { Text(Strings.t(lang, "td.delete"), color = palette.textPrimary) },
+            text = { Text(Strings.t(lang, "td.deleteConfirm"), color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) {
+                    Text(Strings.t(lang, "td.delete"), color = palette.semanticRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(Strings.t(lang, "common.cancel"), color = palette.accent)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DetailMetaTile(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalLiquidPalette.current
+    LiquidTonalSurface(
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(10.dp),
+        modifier = modifier
+    ) {
+        Column {
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = palette.textMuted)
+            Spacer(Modifier.height(2.dp))
+            Text(value, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
         }
     }
 }

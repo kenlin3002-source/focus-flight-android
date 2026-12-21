@@ -1,13 +1,16 @@
 package com.example.ui
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.CabinAudioEngine
 import com.example.data.*
 import com.example.i18n.AppLang
+import com.example.i18n.Strings
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,22 +51,29 @@ data class ActiveFlightState(
     val isDiverting: Boolean = false,
     val inTransit: Boolean = false,
     val transitRemainingSec: Int = 0,
+    val transitTotalSec: Int = 0,
     val telemetry: Telemetry,
     val logs: List<FlightLogLine> = emptyList(),
     val cabinAudioOn: Boolean = false,
-    val cabinVolume: Float = 0.45f,
+    val cabinVolume: Float = 0.42f,
+    val chimeEnabled: Boolean = true,
+    val goalCompleted: Boolean = false,
+    val autoFollowPlane: Boolean = false,
     val showDiversionSheet: Boolean = false,
     val diversionCandidates: List<DiversionCandidate> = emptyList(),
+    val previewDivertTarget: Airport? = null,
     val arrivalRecordPending: FlightLogRecord? = null,
     val pendingFocusScore: Int = 85
 ) {
     val activePlan: FlightPlan get() = plans[currentLegIndex.coerceIn(0, plans.lastIndex)]
+    val transitProgress: Float
+        get() = if (transitTotalSec > 0) ((transitTotalSec - transitRemainingSec).toFloat() / transitTotalSec).coerceIn(0f, 1f) else 0f
 }
 
 data class DispatchUiState(
     val origin: Airport? = null,
     val dest: Airport? = null,
-    val durationTargetMin: Int = 180,
+    val durationTargetMin: Int = 90,
     val featuredDests: List<FeaturedDest> = emptyList(),
     val itineraries: List<Itinerary> = emptyList(),
     val selectedItineraryIndex: Int = 0,
@@ -92,7 +102,7 @@ data class FocusFlightUiState(
     val logbook: List<FlightLogRecord> = emptyList(),
     val dispatch: DispatchUiState = DispatchUiState(),
     val activeFlight: ActiveFlightState? = null,
-    val logbookPeriod: AnalyticsPeriod = AnalyticsPeriod.MONTH,
+    val logbookPeriod: AnalyticsPeriod = AnalyticsPeriod.WEEK,
     val logbookOffset: Int = 0,
     val logbookSearch: String = "",
     val selectedTicketDetail: FlightLogRecord? = null,
@@ -120,8 +130,11 @@ class FocusFlightViewModel(
     private var lastAnnouncedPhase: FlightPhase? = null
     private var lastAnnouncedWaypoint: String? = null
 
+    // Monotonic clock anchors to eliminate Doze/background timer drift
+    private var lastTickRealtimeMs: Long = 0L
+    private var fractionalMsCarry: Long = 0L
+
     init {
-        // Observe local Room logbook immediately (offline-first)
         viewModelScope.launch {
             localDb.flightLogDao().observeAll().collect { entities ->
                 val models = entities.map { it.toModel() }
@@ -129,7 +142,6 @@ class FocusFlightViewModel(
             }
         }
 
-        // Observe local DataStore account immediately
         viewModelScope.launch {
             profileStore.accountFlow.collect { acc ->
                 _ui.update { st ->
@@ -148,12 +160,10 @@ class FocusFlightViewModel(
             }
         }
 
-        // Load bundled offline aviation database
         viewModelScope.launch {
             val db = aviationRepo.loadDatabase()
             var acc = profileStore.getAccount()
             var initialOriginIata = if (acc.locationLocked) acc.currentAirport else acc.homeBase
-            // Safety recovery: if a previously diverted location has zero commercial routes (e.g. air base HSZ), relocate to nearest commercial hub or homeBase
             if (db.routes[initialOriginIata].isNullOrEmpty()) {
                 val curAp = db.airportByIata[initialOriginIata]
                 val nearest = curAp?.let {
@@ -190,10 +200,11 @@ class FocusFlightViewModel(
             recomputeDispatchRoute()
         }
 
-        // Check existing Firebase session (never prompts, never uses anonymous auth)
-        val currentUser = Firebase.auth.currentUser
-        if (currentUser != null && !currentUser.isAnonymous) {
-            onAuthenticatedSession(currentUser.uid, currentUser.email, currentUser.displayName, triggerSync = true)
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+            if (currentUser != null && !currentUser.isAnonymous) {
+                onAuthenticatedSession(currentUser.uid, currentUser.email, currentUser.displayName, triggerSync = true)
+            }
         }
     }
 
@@ -228,11 +239,32 @@ class FocusFlightViewModel(
     }
 
     // =========================================================================
-    // Dispatch Actions (Step 01 - 04)
+    // Dispatch Actions (Full Web Mechanics: Location Lock + Multi-Leg Connecting)
     // =========================================================================
 
     fun setOrigin(airport: Airport, forceUnlockMetro: Boolean = false) {
-        _ui.update { it.copy(dispatch = it.dispatch.copy(origin = airport)) }
+        val st = _ui.value
+        val acc = st.account
+        // Respect web location-lock rule: when locked, only metro-sibling transfer is allowed
+        if (acc.locationLocked && !forceUnlockMetro) {
+            val siblings = st.db?.let { AviationEngine.getMetroSiblings(it, acc.currentAirport) } ?: emptyList()
+            val isMetro = airport.iata == acc.currentAirport || siblings.any { it.iata == airport.iata }
+            if (!isMetro) return
+        }
+        val nextDest = if (st.dispatch.dest?.iata == airport.iata) {
+            st.db?.routes?.get(airport.iata)?.keys
+                ?.mapNotNull { st.db.airportByIata[it] }
+                ?.maxByOrNull { it.hubScore }
+                ?: st.dispatch.dest
+        } else st.dispatch.dest
+
+        _ui.update { it.copy(dispatch = it.dispatch.copy(origin = airport, dest = nextDest)) }
+        if (acc.locationLocked) {
+            viewModelScope.launch {
+                val updated = profileStore.updateAccount { it.copy(currentAirport = airport.iata) }
+                syncAccountIfSignedIn(updated)
+            }
+        }
         refreshFeaturedDestinations()
         recomputeDispatchRoute()
     }
@@ -246,12 +278,21 @@ class FocusFlightViewModel(
                 )
             )
         }
-        if (switchOrigin != null) refreshFeaturedDestinations()
+        if (switchOrigin != null) {
+            if (_ui.value.account.locationLocked) {
+                viewModelScope.launch {
+                    val updated = profileStore.updateAccount { it.copy(currentAirport = switchOrigin.iata) }
+                    syncAccountIfSignedIn(updated)
+                }
+            }
+            refreshFeaturedDestinations()
+        }
         recomputeDispatchRoute()
     }
 
     fun swapOriginAndDest() {
         val st = _ui.value
+        if (st.account.locationLocked) return
         val o = st.dispatch.origin ?: return
         val d = st.dispatch.dest ?: return
         _ui.update { it.copy(dispatch = it.dispatch.copy(origin = d, dest = o)) }
@@ -269,7 +310,7 @@ class FocusFlightViewModel(
         val st = _ui.value
         val db = st.db ?: return
         val orig = st.dispatch.origin ?: return
-        val featured = AviationEngine.featuredDestinations(db, orig.iata, st.dispatch.durationTargetMin, limit = 10)
+        val featured = AviationEngine.featuredDestinations(db, orig.iata, st.dispatch.durationTargetMin, limit = 12)
         _ui.update { it.copy(dispatch = it.dispatch.copy(featuredDests = featured)) }
     }
 
@@ -324,7 +365,7 @@ class FocusFlightViewModel(
         val itin = itins.getOrNull(d.selectedItineraryIndex) ?: return
         val legs = itin.legs.toMutableList()
         val leg = legs.getOrNull(d.selectedLegIndex) ?: return
-        legs[d.selectedLegIndex] = leg.copy(selectedCarrier = carrierCode)
+        legs[d.selectedLegIndex] = leg.copy(selectedCarrier = carrierCode, selectedSchedule = null, selectedAircraftCode = null)
         itins[d.selectedItineraryIndex] = itin.copy(legs = legs)
         applyLegSelection(itins, d.selectedItineraryIndex, d.selectedLegIndex, carrierCode)
     }
@@ -349,6 +390,8 @@ class FocusFlightViewModel(
             ?: chosenSched?.aircraftCode?.takeIf { code -> fleet.any { it.code == code } }
             ?: fleet.firstOrNull()?.code
         val corridors = AviationEngine.planCorridors(db, leg.origin, leg.dest)
+        val chosenCorrId = leg.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
+            ?: corridors.firstOrNull()?.id
 
         _ui.update {
             it.copy(
@@ -362,7 +405,7 @@ class FocusFlightViewModel(
                     availableAircraft = fleet,
                     selectedAircraftCode = defaultAc,
                     corridors = corridors,
-                    selectedCorridorId = corridors.firstOrNull()?.id
+                    selectedCorridorId = chosenCorrId
                 )
             )
         }
@@ -407,7 +450,15 @@ class FocusFlightViewModel(
     }
 
     fun selectCorridor(id: String) {
-        _ui.update { it.copy(dispatch = it.dispatch.copy(selectedCorridorId = id)) }
+        val d = _ui.value.dispatch
+        val updatedItins = d.itineraries.toMutableList()
+        val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
+        if (itin != null && d.selectedLegIndex in itin.legs.indices) {
+            val legs = itin.legs.toMutableList()
+            legs[d.selectedLegIndex] = legs[d.selectedLegIndex].copy(selectedCorridorId = id)
+            updatedItins[d.selectedItineraryIndex] = itin.copy(legs = legs)
+        }
+        _ui.update { it.copy(dispatch = it.dispatch.copy(itineraries = updatedItins, selectedCorridorId = id)) }
     }
 
     fun selectSeat(seat: String) {
@@ -423,7 +474,7 @@ class FocusFlightViewModel(
     }
 
     // =========================================================================
-    // Boarding Pass & 1:1 Flight Cockpit Execution
+    // Boarding Pass & Drift-Free 1:1 Flight Cockpit Execution
     // =========================================================================
 
     fun openBoardingPassSheet() {
@@ -437,7 +488,7 @@ class FocusFlightViewModel(
             val carrierCode = if (idx == d.selectedLegIndex) d.selectedCarrierCode ?: leg.selectedCarrier else leg.selectedCarrier
             val airline = db.airlineByIata[carrierCode] ?: Airline(
                 iata = carrierCode, icao = carrierCode, name = carrierCode, zh = carrierCode,
-                iso = "", region = "", routeCount = 1, color = "#F4C58D", fleet = listOf("A320"),
+                iso = "", region = "", routeCount = 1, color = "#F2AD84", fleet = listOf("A320"),
                 intlCapable = true, alliance = "", ticketPrefix = "695", regPrefix = "B-"
             )
             val schedList = if (idx == d.selectedLegIndex && d.schedules.isNotEmpty()) d.schedules
@@ -452,8 +503,8 @@ class FocusFlightViewModel(
 
             val corridors = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
             else AviationEngine.planCorridors(db, leg.origin, leg.dest)
-            val corr = if (idx == d.selectedLegIndex) corridors.firstOrNull { it.id == d.selectedCorridorId } ?: corridors.first()
-            else corridors.first()
+            val targetCorrId = if (idx == d.selectedLegIndex) d.selectedCorridorId else leg.selectedCorridorId
+            val corr = corridors.firstOrNull { it.id == targetCorrId } ?: corridors.first()
 
             AviationEngine.buildFlightPlan(
                 origin = leg.origin,
@@ -491,6 +542,14 @@ class FocusFlightViewModel(
         _ui.update { it.copy(dispatch = it.dispatch.copy(boardingPassLegIdx = idx)) }
     }
 
+    fun updatePassengerNameInline(newName: String) {
+        val cleaned = newName.uppercase().take(28)
+        viewModelScope.launch {
+            val updated = profileStore.updateAccount { it.copy(passengerName = cleaned.ifBlank { "PILOT/FOCUS" }) }
+            syncAccountIfSignedIn(updated)
+        }
+    }
+
     fun toggleAutoCabinAudioPref(enabled: Boolean) {
         viewModelScope.launch {
             val updated = profileStore.updateAccount { it.copy(autoCabinAudio = enabled) }
@@ -507,9 +566,9 @@ class FocusFlightViewModel(
         val zulu = currentZulu()
         val lang = st.lang
         val welcomeMsg = if (lang == AppLang.EN) {
-            "Boarding complete for ${first.flightNumber} (${first.origin.iata} → ${first.dest.iata}). Cabin crew prepare for departure."
+            "${first.flightNumber} (${first.origin.iata} → ${first.dest.iata}) boarding complete."
         } else {
-            "${first.flightNumber}（${first.origin.iata} → ${first.dest.iata}）登機完成，組員請就位準備離場。"
+            "${first.flightNumber}（${first.origin.iata} → ${first.dest.iata}）登機完成，準備離場。"
         }
 
         lastAnnouncedPhase = initTelemetry.phase
@@ -517,7 +576,7 @@ class FocusFlightViewModel(
 
         val shouldAudio = st.account.autoCabinAudio
         audioEngine.setPhase(initTelemetry.phase)
-        if (st.account.chimeEnabled) audioEngine.playSeatbeltChime()
+        if (st.account.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
         if (shouldAudio) audioEngine.startAmbience()
 
         _ui.update {
@@ -531,7 +590,8 @@ class FocusFlightViewModel(
                     telemetry = initTelemetry,
                     logs = listOf(FlightLogLine(zulu, welcomeMsg)),
                     cabinAudioOn = shouldAudio,
-                    cabinVolume = 0.45f
+                    cabinVolume = 0.42f,
+                    chimeEnabled = st.account.chimeEnabled
                 )
             )
         }
@@ -540,28 +600,43 @@ class FocusFlightViewModel(
 
     private fun startFlightTicker() {
         flightTickerJob?.cancel()
+        lastTickRealtimeMs = SystemClock.elapsedRealtime()
+        fractionalMsCarry = 0L
+
         flightTickerJob = viewModelScope.launch {
             while (true) {
-                delay(1000L)
+                delay(250L)
+                val nowMs = SystemClock.elapsedRealtime()
+                val deltaMs = (nowMs - lastTickRealtimeMs).coerceAtLeast(0L)
+                lastTickRealtimeMs = nowMs
+
                 val st = _ui.value
                 val af = st.activeFlight ?: break
-                if (af.arrivalRecordPending != null) continue
-                if (af.isHolding) continue
+                if (af.arrivalRecordPending != null || af.isHolding) {
+                    fractionalMsCarry = 0L
+                    continue
+                }
+
+                fractionalMsCarry += deltaMs
+                val wholeSec = (fractionalMsCarry / 1000L).toInt()
+                if (wholeSec <= 0) continue
+                fractionalMsCarry %= 1000L
 
                 if (af.inTransit) {
-                    val nextRem = af.transitRemainingSec - 1
+                    val nextRem = af.transitRemainingSec - wholeSec
                     if (nextRem <= 0) {
                         val nextLegIdx = af.currentLegIndex + 1
                         val nextPlan = af.plans.getOrNull(nextLegIdx)
                         if (nextPlan != null) {
                             val t0 = AviationEngine.computeTelemetry(nextPlan, 0)
                             lastAnnouncedPhase = t0.phase
+                            lastAnnouncedWaypoint = null
                             audioEngine.setPhase(t0.phase)
-                            if (st.account.chimeEnabled) audioEngine.playSeatbeltChime()
+                            if (af.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
                             val msg = if (st.lang == AppLang.EN) {
-                                "Boarding connecting leg ${nextPlan.flightNumber} (${nextPlan.origin.iata} → ${nextPlan.dest.iata})."
+                                "Boarding leg ${nextPlan.flightNumber} (${nextPlan.origin.iata} → ${nextPlan.dest.iata})."
                             } else {
-                                "開始登機轉機航段 ${nextPlan.flightNumber}（${nextPlan.origin.iata} → ${nextPlan.dest.iata}）。"
+                                "轉機登機 ${nextPlan.flightNumber}（${nextPlan.origin.iata} → ${nextPlan.dest.iata}）。"
                             }
                             _ui.update {
                                 it.copy(
@@ -570,6 +645,7 @@ class FocusFlightViewModel(
                                         elapsedSec = 0,
                                         inTransit = false,
                                         transitRemainingSec = 0,
+                                        transitTotalSec = 0,
                                         telemetry = t0,
                                         logs = (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
                                     )
@@ -581,7 +657,7 @@ class FocusFlightViewModel(
                             it.copy(
                                 activeFlight = af.copy(
                                     transitRemainingSec = nextRem,
-                                    totalWallTrackedSec = af.totalWallTrackedSec + 1
+                                    totalWallTrackedSec = af.totalWallTrackedSec + wholeSec
                                 )
                             )
                         }
@@ -590,41 +666,48 @@ class FocusFlightViewModel(
                 }
 
                 val plan = af.activePlan
-                val nextElapsed = af.elapsedSec + 1
+                val nextElapsed = af.elapsedSec + wholeSec
                 val tel = AviationEngine.computeTelemetry(plan, nextElapsed)
                 val newLogs = af.logs.toMutableList()
 
                 if (tel.phase != lastAnnouncedPhase) {
                     lastAnnouncedPhase = tel.phase
                     audioEngine.setPhase(tel.phase)
-                    if (st.account.chimeEnabled && tel.phase in setOf(FlightPhase.TAKEOFF, FlightPhase.CRUISE, FlightPhase.DESCENT, FlightPhase.ARRIVED)) {
-                        audioEngine.playSeatbeltChime()
+                    if (af.chimeEnabled) {
+                        when (tel.phase) {
+                            FlightPhase.CRUISE, FlightPhase.DESCENT -> audioEngine.playSeatbeltChime(doubleTone = false)
+                            FlightPhase.TAKEOFF, FlightPhase.ARRIVED -> audioEngine.playSeatbeltChime(doubleTone = true)
+                            else -> Unit
+                        }
                     }
                     val phaseMsg = buildPhaseAnnouncement(plan, tel.phase, st.lang)
                     newLogs.add(0, FlightLogLine(currentZulu(), phaseMsg))
-                } else if (tel.currentWaypointIdent != null && tel.currentWaypointIdent != lastAnnouncedWaypoint && tel.phase == FlightPhase.CRUISE) {
-                    lastAnnouncedWaypoint = tel.currentWaypointIdent
+                } else if (tel.passedWaypointIdent != null && tel.passedWaypointIdent != lastAnnouncedWaypoint && tel.phase == FlightPhase.CRUISE) {
+                    lastAnnouncedWaypoint = tel.passedWaypointIdent
+                    val nextFix = tel.currentWaypointIdent ?: plan.dest.iata
                     val wMsg = if (st.lang == AppLang.EN) {
-                        "Passing fix ${tel.currentWaypointIdent} · FL${tel.altitudeFt / 100} · GS ${tel.groundSpeedKts} kts"
+                        "Passed ${tel.passedWaypointIdent} · Next $nextFix · FL${tel.altitudeFt / 100}"
                     } else {
-                        "通過航點 ${tel.currentWaypointIdent} · 高度 FL${tel.altitudeFt / 100} · 地速 ${tel.groundSpeedKts} kts"
+                        "通過 ${tel.passedWaypointIdent} · 下一航點 $nextFix · FL${tel.altitudeFt / 100}"
                     }
                     newLogs.add(0, FlightLogLine(currentZulu(), wMsg))
                 }
 
                 if (nextElapsed >= plan.timeline.totalSec) {
-                    handleLegArrived(af.copy(
-                        elapsedSec = plan.timeline.totalSec,
-                        totalWallTrackedSec = af.totalWallTrackedSec + 1,
-                        telemetry = tel,
-                        logs = newLogs.take(30)
-                    ))
+                    handleLegArrived(
+                        af.copy(
+                            elapsedSec = plan.timeline.totalSec,
+                            totalWallTrackedSec = af.totalWallTrackedSec + wholeSec,
+                            telemetry = tel,
+                            logs = newLogs.take(30)
+                        )
+                    )
                 } else {
                     _ui.update {
                         it.copy(
                             activeFlight = af.copy(
                                 elapsedSec = nextElapsed,
-                                totalWallTrackedSec = af.totalWallTrackedSec + 1,
+                                totalWallTrackedSec = af.totalWallTrackedSec + wholeSec,
                                 telemetry = tel,
                                 logs = newLogs.take(30)
                             )
@@ -638,24 +721,23 @@ class FocusFlightViewModel(
     private fun handleLegArrived(af: ActiveFlightState) {
         val st = _ui.value
         val plan = af.activePlan
-        // Check if more connecting legs remain
         if (!af.isDiverting && af.currentLegIndex < af.plans.lastIndex) {
-            // Persist completed leg first
             val legRecord = createFlightRecord(plan, af.totalWallTrackedSec, status = "arrived")
             persistFlightRecordAndLockLocation(legRecord, plan.dest.iata)
 
             val layoverSec = max(60, plan.layoverAfterMin * 60)
             audioEngine.setPhase(FlightPhase.TRANSIT)
             val msg = if (st.lang == AppLang.EN) {
-                "Landed at ${plan.dest.iata}. Entering transit layover (${plan.layoverAfterMin}m)."
+                "Arrived ${plan.dest.iata}. Transit layover (${plan.layoverAfterMin}m)."
             } else {
-                "已降落 ${plan.dest.iata}，進入轉機候機（${plan.layoverAfterMin} 分鐘）。"
+                "已降落 ${plan.dest.iata}，轉機候機 ${plan.layoverAfterMin} 分。"
             }
             _ui.update {
                 it.copy(
                     activeFlight = af.copy(
                         inTransit = true,
                         transitRemainingSec = layoverSec,
+                        transitTotalSec = layoverSec,
                         logs = (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
                     )
                 )
@@ -663,22 +745,26 @@ class FocusFlightViewModel(
             return
         }
 
-        // Final arrival (or completed diversion)
+        // Persist immediately on touchdown (matches Web — prevents data loss if killed on arrival dialog)
         flightTickerJob?.cancel()
         audioEngine.stopAmbience()
-        if (st.account.chimeEnabled) audioEngine.playSeatbeltChime()
+        if (af.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
 
+        val defaultScore = if (af.isDiverting) 65 else 85
         val finalRecord = createFlightRecord(
             plan = plan,
             actualWallSec = af.totalWallTrackedSec,
-            status = if (af.isDiverting) "diverted" else "arrived"
+            status = if (af.isDiverting) "diverted" else "arrived",
+            initialScore = defaultScore
         )
+        persistFlightRecordAndLockLocation(finalRecord, finalRecord.destIata)
+
         _ui.update {
             it.copy(
                 activeFlight = af.copy(
                     cabinAudioOn = false,
                     arrivalRecordPending = finalRecord,
-                    pendingFocusScore = 88
+                    pendingFocusScore = defaultScore
                 )
             )
         }
@@ -689,9 +775,9 @@ class FocusFlightViewModel(
             val af = st.activeFlight ?: return@update st
             val nextHold = !af.isHolding
             val msg = if (st.lang == AppLang.EN) {
-                if (nextHold) "Entered holding pattern — timer paused." else "Exited holding pattern — resuming flight."
+                if (nextHold) "Holding pattern — paused." else "Resuming flight."
             } else {
-                if (nextHold) "已進入盤旋等待航線，計時暫停。" else "解除盤旋等待，繼續航程。"
+                if (nextHold) "進入等待航線，計時暫停。" else "恢復飛航。"
             }
             st.copy(
                 activeFlight = af.copy(
@@ -699,6 +785,27 @@ class FocusFlightViewModel(
                     logs = (listOf(FlightLogLine(currentZulu(), msg, isAlert = nextHold)) + af.logs).take(30)
                 )
             )
+        }
+    }
+
+    fun toggleGoalCompleted() {
+        _ui.update { st ->
+            val af = st.activeFlight ?: return@update st
+            st.copy(activeFlight = af.copy(goalCompleted = !af.goalCompleted))
+        }
+    }
+
+    fun toggleAutoFollowPlane() {
+        _ui.update { st ->
+            val af = st.activeFlight ?: return@update st
+            st.copy(activeFlight = af.copy(autoFollowPlane = !af.autoFollowPlane))
+        }
+    }
+
+    fun toggleInflightChime() {
+        _ui.update { st ->
+            val af = st.activeFlight ?: return@update st
+            st.copy(activeFlight = af.copy(chimeEnabled = !af.chimeEnabled))
         }
     }
 
@@ -724,7 +831,7 @@ class FocusFlightViewModel(
     }
 
     fun playTestChime() {
-        audioEngine.playSeatbeltChime()
+        audioEngine.playSeatbeltChime(doubleTone = true)
     }
 
     fun openDiversionSheet() {
@@ -732,27 +839,36 @@ class FocusFlightViewModel(
         val db = st.db ?: return
         val af = st.activeFlight ?: return
         val exclude = setOf(af.activePlan.dest.iata)
+        val needLarge = !af.activePlan.aircraft.isProp && af.activePlan.aircraft.category != "regional"
         val candidates = AviationEngine.findNearestDiversionAirports(
             db = db,
             lat = af.telemetry.lat,
             lon = af.telemetry.lon,
             excludeIatas = exclude,
             cruiseKmh = af.activePlan.aircraft.cruiseKmh,
-            limit = 5
+            limit = 5,
+            needLargeRunway = needLarge
         )
         _ui.update {
             it.copy(
                 activeFlight = af.copy(
                     showDiversionSheet = true,
-                    diversionCandidates = candidates
+                    diversionCandidates = candidates,
+                    previewDivertTarget = candidates.firstOrNull()?.airport
                 )
             )
         }
     }
 
+    fun previewDiversionCandidate(airport: Airport) {
+        _ui.update { st ->
+            st.copy(activeFlight = st.activeFlight?.copy(previewDivertTarget = airport))
+        }
+    }
+
     fun dismissDiversionSheet() {
         _ui.update { st ->
-            st.copy(activeFlight = st.activeFlight?.copy(showDiversionSheet = false))
+            st.copy(activeFlight = st.activeFlight?.copy(showDiversionSheet = false, previewDivertTarget = null))
         }
     }
 
@@ -784,7 +900,7 @@ class FocusFlightViewModel(
                 airlineName = currentPlan.airline.name,
                 airlineZh = currentPlan.airline.zh,
                 airlineColor = currentPlan.airline.color,
-                flightNumber = currentPlan.flightNumber,
+                flightNumber = "${currentPlan.flightNumber} (DIV)",
                 aircraftCode = currentPlan.aircraft.code,
                 aircraftName = currentPlan.aircraft.name,
                 seat = currentPlan.seat,
@@ -792,30 +908,32 @@ class FocusFlightViewModel(
                 actualWallSec = af.totalWallTrackedSec,
                 distanceKm = flownKm,
                 distanceNm = (flownKm * 0.539957).roundToInt(),
-                speedMode = "1:1",
+                speedMode = "緊急轉降",
                 focusGoal = currentPlan.focusGoal,
                 tagId = currentPlan.focusTag.id,
                 tagLabel = currentPlan.focusTag.name,
                 tagColor = currentPlan.focusTag.color,
                 tagIcon = currentPlan.focusTag.icon,
-                focusScore = null,
+                focusScore = 65,
                 status = "diverted"
             )
+            persistFlightRecordAndLockLocation(rec, rec.destIata)
             _ui.update {
                 it.copy(
                     activeFlight = af.copy(
                         isDiverting = true,
                         showDiversionSheet = false,
+                        previewDivertTarget = null,
                         cabinAudioOn = false,
                         arrivalRecordPending = rec,
-                        pendingFocusScore = 70
+                        pendingFocusScore = 65
                     )
                 )
             }
             return
         }
 
-        // Reroute in-flight toward alternate airport
+        // Reroute in-flight toward alternate airport from current mid-air position
         val virtualOrigin = currentPlan.origin.copy(
             lat = af.telemetry.lat,
             lon = af.telemetry.lon
@@ -844,9 +962,9 @@ class FocusFlightViewModel(
         )
         val t0 = AviationEngine.computeTelemetry(divertPlan, divertPlan.timeline.taxiOutEnd)
         val msg = if (st.lang == AppLang.EN) {
-            "PAN-PAN: Diverting to ${candidate.airport.iata} (${candidate.airport.city}) · ETA ${candidate.etaMin}m"
+            "PAN-PAN: Diverting to ${candidate.airport.iata} · ETA ${candidate.etaMin}m"
         } else {
-            "緊急轉降：已轉向備降機場 ${candidate.airport.iata}（${candidate.airport.displayCity(st.lang)}），預計 ${candidate.etaMin} 分鐘抵達。"
+            "緊急轉降：轉向 ${candidate.airport.iata}（${candidate.airport.displayCity(st.lang)}），約 ${candidate.etaMin} 分抵達。"
         }
         _ui.update {
             it.copy(
@@ -857,6 +975,7 @@ class FocusFlightViewModel(
                     isDiverting = true,
                     isHolding = false,
                     showDiversionSheet = false,
+                    previewDivertTarget = candidate.airport,
                     telemetry = t0,
                     logs = (listOf(FlightLogLine(currentZulu(), msg, isAlert = true)) + af.logs).take(30)
                 )
@@ -865,8 +984,23 @@ class FocusFlightViewModel(
     }
 
     fun updatePendingFocusScore(score: Int) {
+        val clamped = score.coerceIn(0, 100)
+        val rec = _ui.value.activeFlight?.arrivalRecordPending
         _ui.update { st ->
-            st.copy(activeFlight = st.activeFlight?.copy(pendingFocusScore = score.coerceIn(0, 100)))
+            st.copy(
+                activeFlight = st.activeFlight?.copy(
+                    pendingFocusScore = clamped,
+                    arrivalRecordPending = st.activeFlight.arrivalRecordPending?.copy(focusScore = clamped)
+                )
+            )
+        }
+        // Live-patch already persisted record
+        if (rec != null) {
+            val patched = rec.copy(focusScore = clamped)
+            viewModelScope.launch {
+                localDb.flightLogDao().upsert(patched.toEntity())
+                _ui.value.cloudAuth.uid?.let { uid -> cloudRepo.upsertFlightLog(uid, patched) }
+            }
         }
     }
 
@@ -902,7 +1036,12 @@ class FocusFlightViewModel(
         recomputeDispatchRoute()
     }
 
-    private fun createFlightRecord(plan: FlightPlan, actualWallSec: Int, status: String): FlightLogRecord {
+    private fun createFlightRecord(
+        plan: FlightPlan,
+        actualWallSec: Int,
+        status: String,
+        initialScore: Int? = null
+    ): FlightLogRecord {
         val lang = _ui.value.lang
         return FlightLogRecord(
             id = "fl_${System.currentTimeMillis()}",
@@ -935,7 +1074,7 @@ class FocusFlightViewModel(
             tagLabel = plan.focusTag.name,
             tagColor = plan.focusTag.color,
             tagIcon = plan.focusTag.icon,
-            focusScore = null,
+            focusScore = initialScore,
             status = status
         )
     }
@@ -984,32 +1123,33 @@ class FocusFlightViewModel(
     fun updateFlightRecord(record: FlightLogRecord) {
         viewModelScope.launch {
             localDb.flightLogDao().upsert(record.toEntity())
-            _ui.value.cloudAuth.uid?.let { uid ->
-                cloudRepo.upsertFlightLog(uid, record)
-            }
+            _ui.value.cloudAuth.uid?.let { uid -> cloudRepo.upsertFlightLog(uid, record) }
             _ui.update { it.copy(selectedTicketDetail = null) }
-            showToast(if (_ui.value.lang == AppLang.EN) "Flight record updated" else "已更新飛航紀錄")
+            showToast(if (_ui.value.lang == AppLang.EN) "Updated" else "已更新")
         }
     }
 
     fun deleteFlightRecord(id: String) {
         viewModelScope.launch {
             localDb.flightLogDao().deleteById(id)
-            _ui.value.cloudAuth.uid?.let { uid ->
-                cloudRepo.deleteFlightLog(uid, id)
-            }
+            _ui.value.cloudAuth.uid?.let { uid -> cloudRepo.deleteFlightLog(uid, id) }
             _ui.update { it.copy(selectedTicketDetail = null) }
-            showToast(if (_ui.value.lang == AppLang.EN) "Record deleted" else "已刪除飛航紀錄")
+            showToast(if (_ui.value.lang == AppLang.EN) "Deleted" else "已刪除")
         }
     }
 
     // =========================================================================
-    // Tags, Profile, Language & Backup Actions
+    // Tags, Profile, Appearance, Theme & Backup Actions
     // =========================================================================
 
     fun addFocusTag(name: String, color: String, icon: String) {
         val clean = name.trim().take(24)
         if (clean.isEmpty()) return
+        val existing = _ui.value.account.tags
+        if (existing.any { it.name.equals(clean, ignoreCase = true) }) {
+            showToast(Strings.t(_ui.value.lang, "tags.errDup"))
+            return
+        }
         val newTag = FocusTag(
             id = "tag_${System.currentTimeMillis()}",
             name = clean,
@@ -1021,12 +1161,12 @@ class FocusFlightViewModel(
                 acc.copy(tags = (acc.tags + newTag).take(30))
             }
             syncAccountIfSignedIn(updated)
-            showToast(if (_ui.value.lang == AppLang.EN) "Tag created" else "已新增標籤")
+            showToast(if (_ui.value.lang == AppLang.EN) "Tag added" else "已新增標籤")
         }
     }
 
     fun deleteFocusTag(tagId: String) {
-        if (tagId in setOf("focus", "study", "coding", "read", "write", "work")) return
+        if (_ui.value.account.tags.size <= 1) return
         viewModelScope.launch {
             val updated = profileStore.updateAccount { acc ->
                 val remaining = acc.tags.filterNot { it.id == tagId }
@@ -1040,6 +1180,7 @@ class FocusFlightViewModel(
         displayName: String,
         passengerName: String,
         homeBase: String,
+        defaultSeat: String = _ui.value.account.defaultSeat,
         language: AppLang,
         autoAudio: Boolean,
         chimeEnabled: Boolean
@@ -1047,21 +1188,28 @@ class FocusFlightViewModel(
         val db = _ui.value.db
         val cleanBase = homeBase.trim().uppercase().take(3)
         val validBase = if (db == null || cleanBase in db.airportByIata) cleanBase else _ui.value.account.homeBase
+        val cabin = when (defaultSeat) {
+            "01A" -> "FIRST CLASS"
+            "04K" -> "BUSINESS"
+            else -> "ECONOMY"
+        }
 
         viewModelScope.launch {
             val updated = profileStore.updateAccount { acc ->
                 acc.copy(
-                    displayName = displayName.trim().ifBlank { "CAPT. PILOT" }.take(40),
+                    displayName = displayName.trim().ifBlank { "專注機長" }.take(40),
                     passengerName = passengerName.trim().uppercase().ifBlank { "PILOT/FOCUS" }.take(40),
                     homeBase = validBase,
                     currentAirport = if (!acc.locationLocked) validBase else acc.currentAirport,
+                    defaultSeat = defaultSeat,
+                    defaultCabin = cabin,
                     language = language.code,
                     autoCabinAudio = autoAudio,
                     chimeEnabled = chimeEnabled
                 )
             }
             syncAccountIfSignedIn(updated)
-            showToast(if (language == AppLang.EN) "Settings saved" else "設定已儲存")
+            showToast(Strings.t(language, "settings.saved"))
         }
     }
 
@@ -1075,6 +1223,12 @@ class FocusFlightViewModel(
     fun setTheme(themeId: String) {
         viewModelScope.launch {
             profileStore.updateAccount { it.copy(themeId = themeId) }
+        }
+    }
+
+    fun setAppearanceMode(modeId: String) {
+        viewModelScope.launch {
+            profileStore.updateAccount { it.copy(appearanceMode = modeId) }
         }
     }
 
@@ -1098,14 +1252,39 @@ class FocusFlightViewModel(
                 refreshFeaturedDestinations()
                 recomputeDispatchRoute()
             }
-            showToast(if (_ui.value.lang == AppLang.EN) "Location reset to home base" else "已重設位置至主基地")
+            showToast(if (_ui.value.lang == AppLang.EN) "Location reset" else "已重設位置")
         }
     }
 
     fun clearLocalLogbook() {
         viewModelScope.launch {
             localDb.flightLogDao().clearAll()
-            showToast(if (_ui.value.lang == AppLang.EN) "Local logbook cleared" else "已清空本機飛行日誌")
+            showToast(if (_ui.value.lang == AppLang.EN) "Logbook cleared" else "已清空日誌")
+        }
+    }
+
+    fun factoryResetLocalData() {
+        viewModelScope.launch {
+            localDb.flightLogDao().clearAll()
+            val fresh = PilotAccount(language = _ui.value.account.language)
+            profileStore.saveAccount(fresh)
+            val db = _ui.value.db
+            val tpe = db?.airportByIata?.get("TPE")
+            val nrt = db?.airportByIata?.get("NRT")
+            _ui.update {
+                it.copy(
+                    dispatch = it.dispatch.copy(
+                        origin = tpe ?: it.dispatch.origin,
+                        dest = nrt ?: it.dispatch.dest,
+                        selectedSeat = fresh.defaultSeat,
+                        selectedTagId = fresh.tags.first().id,
+                        focusGoal = ""
+                    )
+                )
+            }
+            refreshFeaturedDestinations()
+            recomputeDispatchRoute()
+            showToast(if (_ui.value.lang == AppLang.EN) "All local data reset" else "已重設全部資料")
         }
     }
 
@@ -1138,15 +1317,15 @@ class FocusFlightViewModel(
                         }
                     }
                     showToast(
-                        if (_ui.value.lang == AppLang.EN) "Merged $added new flights"
-                        else "已合併匯入 $added 筆新紀錄"
+                        if (_ui.value.lang == AppLang.EN) "Merged $added flights"
+                        else "已合併 $added 筆紀錄"
                     )
                     if (_ui.value.cloudAuth.isSignedIn) syncCloudNow()
                     return@launch
                 }
                 showToast(
                     if (_ui.value.lang == AppLang.EN) "Restored ${records.size} flights"
-                    else "已覆蓋還原 ${records.size} 筆飛航紀錄"
+                    else "已還原 ${records.size} 筆紀錄"
                 )
                 if (_ui.value.cloudAuth.isSignedIn) syncCloudNow()
             }
@@ -1168,8 +1347,8 @@ class FocusFlightViewModel(
                 val cancelled = err is androidx.credentials.exceptions.GetCredentialCancellationException
                 if (!cancelled) {
                     showToast(
-                        if (_ui.value.lang == AppLang.EN) "Sign-in unavailable right now — offline mode stays active"
-                        else "暫時無法完成 Google 登入，已維持本機離線模式"
+                        if (_ui.value.lang == AppLang.EN) "Sign-in unavailable — offline mode active"
+                        else "暫時無法登入 Google，維持離線模式"
                     )
                 }
             }
@@ -1193,7 +1372,6 @@ class FocusFlightViewModel(
                 )
             )
         }
-        // Start observing cloud flights in real time
         cloudObserveJob?.cancel()
         cloudObserveJob = viewModelScope.launch {
             cloudRepo.observeCloudFlights(uid).collect { cloudList ->
@@ -1229,10 +1407,10 @@ class FocusFlightViewModel(
                         )
                     )
                 }
-                showToast(if (_ui.value.lang == AppLang.EN) "Cloud sync complete" else "雲端同步完成")
+                showToast(Strings.t(_ui.value.lang, "settings.synced"))
             }.onFailure {
                 _ui.update { it.copy(cloudAuth = it.cloudAuth.copy(isSyncing = false)) }
-                showToast(if (_ui.value.lang == AppLang.EN) "Sync deferred — local data is safe" else "雲端同步稍後重試，本機資料已妥善保存")
+                showToast(if (_ui.value.lang == AppLang.EN) "Sync deferred" else "同步稍後重試")
             }
         }
     }
@@ -1243,7 +1421,7 @@ class FocusFlightViewModel(
             cloudObserveJob = null
             GoogleAuthHelper.signOut(context)
             _ui.update { it.copy(cloudAuth = CloudAuthState()) }
-            showToast(if (_ui.value.lang == AppLang.EN) "Switched to Offline Local Mode" else "已登出並切回純離線模式")
+            showToast(if (_ui.value.lang == AppLang.EN) "Signed out" else "已登出")
         }
     }
 
@@ -1252,32 +1430,28 @@ class FocusFlightViewModel(
         cloudRepo.upsertUserAccount(uid, account)
     }
 
-    // =========================================================================
-    // Helpers
-    // =========================================================================
-
     private fun currentZulu(): String =
         DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
 
     private fun buildPhaseAnnouncement(plan: FlightPlan, phase: FlightPhase, lang: AppLang): String {
         return if (lang == AppLang.EN) {
             when (phase) {
-                FlightPhase.TAXI_OUT -> "Pushback complete. Taxiing to active runway at ${plan.origin.iata}."
-                FlightPhase.TAKEOFF -> "Cleared for takeoff! Climbing to FL${plan.aircraft.cruiseAltFt / 100}."
-                FlightPhase.CRUISE -> "Reached cruise altitude on airway ${plan.corridor.code}. Seatbelt sign off."
-                FlightPhase.DESCENT -> "Top of descent. Commencing approach into ${plan.dest.iata}."
-                FlightPhase.TAXI_IN -> "Touchdown at ${plan.dest.iata}! Taxiing to arrival gate."
-                FlightPhase.ARRIVED -> "Engines shut down at gate. Welcome to ${plan.dest.city}."
+                FlightPhase.TAXI_OUT -> "Taxiing to runway at ${plan.origin.iata}."
+                FlightPhase.TAKEOFF -> "Cleared for takeoff. Climbing to FL${plan.aircraft.cruiseAltFt / 100}."
+                FlightPhase.CRUISE -> "Cruising on ${plan.corridor.code}."
+                FlightPhase.DESCENT -> "Descending toward ${plan.dest.iata}."
+                FlightPhase.TAXI_IN -> "Touchdown at ${plan.dest.iata}."
+                FlightPhase.ARRIVED -> "Arrived at ${plan.dest.city}."
                 else -> phase.en
             }
         } else {
             when (phase) {
-                FlightPhase.TAXI_OUT -> "後推完成，正滑行前往 ${plan.origin.iata} 起飛跑道。"
-                FlightPhase.TAKEOFF -> "獲准起飛！正爬升至巡航高度 FL${plan.aircraft.cruiseAltFt / 100}。"
-                FlightPhase.CRUISE -> "已達巡航高度並切入 ${plan.corridor.code} 航路，進入專注巡航。"
-                FlightPhase.DESCENT -> "開始進場下降，準備飛往 ${plan.dest.iata} 降落。"
-                FlightPhase.TAXI_IN -> "已平穩落地 ${plan.dest.iata}，正滑行前往停機坪。"
-                FlightPhase.ARRIVED -> "已抵達停機門，歡迎來到 ${plan.dest.displayCity(lang)}。"
+                FlightPhase.TAXI_OUT -> "正滑行前往 ${plan.origin.iata} 跑道。"
+                FlightPhase.TAKEOFF -> "起飛爬升至 FL${plan.aircraft.cruiseAltFt / 100}。"
+                FlightPhase.CRUISE -> "抵達巡航高度，切入 ${plan.corridor.code}。"
+                FlightPhase.DESCENT -> "開始下降，準備進場 ${plan.dest.iata}。"
+                FlightPhase.TAXI_IN -> "已降落 ${plan.dest.iata}，滑行進停機坪。"
+                FlightPhase.ARRIVED -> "抵達 ${plan.dest.displayCity(lang)}。"
                 else -> phase.zh
             }
         }

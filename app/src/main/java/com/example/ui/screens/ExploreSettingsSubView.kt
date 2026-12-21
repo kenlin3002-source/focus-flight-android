@@ -1,8 +1,9 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,13 +20,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
+import com.example.data.AnalyticsEngine
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
 import com.example.ui.FocusFlightUiState
@@ -47,22 +52,31 @@ fun ExploreSettingsSubView(
     val cloud = ui.cloudAuth
     val palette = LocalLiquidPalette.current
     val currentTheme = LiquidThemeId.fromId(acc.themeId)
+    val currentAppearance = AppearanceMode.fromId(acc.appearanceMode)
 
     var displayName by remember(acc.displayName) { mutableStateOf(acc.displayName) }
     var passengerName by remember(acc.passengerName) { mutableStateOf(acc.passengerName) }
     var homeBase by remember(acc.homeBase) { mutableStateOf(acc.homeBase) }
+    var defaultSeat by remember(acc.defaultSeat) { mutableStateOf(acc.defaultSeat) }
     var autoAudio by remember(acc.autoCabinAudio) { mutableStateOf(acc.autoCabinAudio) }
     var chimeEnabled by remember(acc.chimeEnabled) { mutableStateOf(acc.chimeEnabled) }
+
+    var showResetLocConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showFactoryConfirm by remember { mutableStateOf(false) }
     var showAboutModal by remember { mutableStateOf(false) }
+
+    val pilotRank = remember(ui.logbook) {
+        AnalyticsEngine.computePilotRank(ui.logbook.sumOf { it.blockDurationMin } / 60.0)
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(top = 4.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SubViewHeader(
             title = Strings.t(lang, "explore.settings.title"),
@@ -70,40 +84,43 @@ fun ExploreSettingsSubView(
             onBack = { vm.backFromExploreSubView() }
         )
 
-        // 1. 5 Warm Liquid Glass Themes (Warm Emerald, Warm Obsidian, Dusk Blend, Sunset Amber, Logo Horizon)
+        // 1. Appearance (Light / Dark / System) + 4 Harmonious Warm Themes
         IosGlassCard(elevated = true) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LiquidIconCircle(icon = Icons.Rounded.Palette, size = 34.dp, iconSize = 18.dp)
-                Text(
-                    text = Strings.t(lang, "settings.themeKicker"),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.textPrimary
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-
-            val pairThemes = listOf(
-                LiquidPalettes.Aurora to Strings.t(lang, "theme.aurora"),
-                LiquidPalettes.Obsidian to Strings.t(lang, "theme.obsidian"),
-                LiquidPalettes.Prism to Strings.t(lang, "theme.prism"),
-                LiquidPalettes.Amber to Strings.t(lang, "theme.amber")
+            Text(Strings.t(lang, "settings.appearanceKicker"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+            Spacer(Modifier.height(10.dp))
+            IosSegmentedControl(
+                options = listOf(
+                    AppearanceMode.SYSTEM to Strings.t(lang, "settings.modeSystem"),
+                    AppearanceMode.DARK to Strings.t(lang, "settings.modeDark"),
+                    AppearanceMode.LIGHT to Strings.t(lang, "settings.modeLight")
+                ),
+                selected = currentAppearance,
+                onSelect = { vm.setAppearanceMode(it.id) },
+                modifier = Modifier.testTag("settings_appearance_segmented")
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                pairThemes.chunked(2).forEach { rowItems ->
+            Spacer(Modifier.height(16.dp))
+            Text(Strings.t(lang, "settings.themeKicker"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+            Spacer(Modifier.height(10.dp))
+
+            val themeItems = listOf(
+                Triple(LiquidPalettes.of(LiquidThemeId.HORIZON, palette.isDark), Strings.t(lang, "theme.horizon"), Strings.t(lang, "theme.horizonTag")),
+                Triple(LiquidPalettes.of(LiquidThemeId.OBSIDIAN, palette.isDark), Strings.t(lang, "theme.obsidian"), null),
+                Triple(LiquidPalettes.of(LiquidThemeId.SAGE, palette.isDark), Strings.t(lang, "theme.sage"), null),
+                Triple(LiquidPalettes.of(LiquidThemeId.AMBER, palette.isDark), Strings.t(lang, "theme.amber"), null)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                themeItems.chunked(2).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        rowItems.forEach { (themePal, label) ->
+                        rowItems.forEach { (themePal, label, badge) ->
                             ThemeOptionPill(
                                 themePal = themePal,
                                 label = label,
                                 isSelected = themePal.id == currentTheme,
-                                badge = null,
+                                badge = badge,
                                 onClick = { vm.setTheme(themePal.id.id) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -112,31 +129,13 @@ fun ExploreSettingsSubView(
                         }
                     }
                 }
-
-                // 5th Theme: Signature Warm Logo Horizon
-                ThemeOptionPill(
-                    themePal = LiquidPalettes.Horizon,
-                    label = Strings.t(lang, "theme.horizon"),
-                    isSelected = LiquidThemeId.HORIZON == currentTheme,
-                    badge = Strings.t(lang, "theme.horizonTag"),
-                    onClick = { vm.setTheme(LiquidThemeId.HORIZON.id) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_theme_horizon")
-                )
             }
         }
 
-        // 2. Language Switcher (Traditional Chinese / English)
+        // 2. Language Switcher
         IosGlassCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LiquidIconCircle(icon = Icons.Rounded.Language, size = 34.dp, iconSize = 18.dp)
-                Text(Strings.t(lang, "settings.language"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-            }
-            Spacer(Modifier.height(12.dp))
+            Text(Strings.t(lang, "settings.language"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+            Spacer(Modifier.height(10.dp))
             IosSegmentedControl(
                 options = listOf(
                     AppLang.ZH_HANT to "繁體中文",
@@ -148,46 +147,26 @@ fun ExploreSettingsSubView(
             )
         }
 
-        // 3. Hybrid Offline / Optional Google Sign-In & Cloud Sync Card
+        // 3. Hybrid Offline / Google Sign-In Cloud Sync
         IosGlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    LiquidIconCircle(icon = Icons.Rounded.CloudSync, size = 34.dp, iconSize = 18.dp)
-                    Text(
-                        text = Strings.t(lang, "settings.syncKicker"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textSecondary
-                    )
-                }
+                Text(Strings.t(lang, "settings.syncKicker"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                 IosBadgePill(
-                    text = if (cloud.isSignedIn) "CLOUD SYNC" else "OFFLINE",
-                    color = if (cloud.isSignedIn) palette.semanticGreen else palette.textPrimary,
-                    background = Color.White.copy(alpha = 0.11f),
+                    text = if (cloud.isSignedIn) "CLOUD" else "LOCAL",
+                    color = if (cloud.isSignedIn) palette.semanticGreen else palette.textSecondary,
+                    background = palette.tonalFill,
                     mono = true
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             if (!cloud.isSignedIn) {
-                Text(
-                    text = Strings.t(lang, "settings.offlineModeTitle"),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = Strings.t(lang, "settings.offlineModeSub"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary
-                )
-                Spacer(Modifier.height(14.dp))
+                Text(Strings.t(lang, "settings.offlineModeSub"), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                Spacer(Modifier.height(12.dp))
                 IosPrimaryButton(
                     text = if (cloud.isSyncing) Strings.t(lang, "settings.syncing") else Strings.t(lang, "settings.signInGoogle"),
                     enabled = !cloud.isSyncing,
@@ -202,74 +181,60 @@ fun ExploreSettingsSubView(
             } else {
                 Text(
                     text = cloud.displayName?.ifBlank { null } ?: Strings.t(lang, "settings.cloudModeTitle"),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = palette.textPrimary
                 )
                 if (!cloud.email.isNullOrBlank()) {
-                    Text(
-                        text = cloud.email,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = palette.accent
-                    )
+                    Text(cloud.email, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont), color = palette.accent)
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = Strings.t(lang, "settings.cloudModeSub"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary
-                )
                 if (!cloud.lastSyncedLabel.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${Strings.t(lang, "settings.synced")} · ${cloud.lastSyncedLabel}",
+                        "${Strings.t(lang, "settings.synced")} · ${cloud.lastSyncedLabel}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                         color = palette.semanticGreen
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IosPrimaryButton(
                         text = if (cloud.isSyncing) Strings.t(lang, "settings.syncing") else Strings.t(lang, "settings.syncNow"),
                         enabled = !cloud.isSyncing,
                         onClick = { vm.syncCloudNow() },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_sync_now_btn")
+                        modifier = Modifier.weight(1f).testTag("settings_sync_now_btn")
                     )
-                    OutlinedButton(
+                    IosSecondaryButton(
+                        text = Strings.t(lang, "settings.signOut"),
                         onClick = { vm.signOutToOfflineMode(context) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 50.dp)
-                            .testTag("settings_signout_btn"),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(0.85.dp, palette.glassBorder)
-                    ) {
-                        Text(Strings.t(lang, "settings.signOut"), color = palette.textPrimary, fontSize = 12.sp)
-                    }
+                        modifier = Modifier.weight(1f).testTag("settings_signout_btn")
+                    )
                 }
             }
         }
 
-        // 4. Pilot Profile & Preferences
+        // 4. Pilot Profile, Home Base Quick Chips & Default Seat
         IosGlassCard {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidIconCircle(icon = Icons.Rounded.Person, size = 34.dp, iconSize = 18.dp)
-                Text(Strings.t(lang, "settings.profileKicker"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                Column {
+                    Text(Strings.t(lang, "settings.profileKicker"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text(
+                        text = "${acc.userId} · LV.${pilotRank.level} ${pilotRank.title(lang)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = palette.textMuted
+                    )
+                }
+                IosBadgePill(text = "LV.${pilotRank.level}", color = palette.accent, mono = true)
             }
             Spacer(Modifier.height(12.dp))
 
             val fieldColors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.glassBorder,
-                focusedContainerColor = palette.glassInput,
-                unfocusedContainerColor = palette.glassInput,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = palette.tonalFill,
+                unfocusedContainerColor = palette.tonalFill,
                 focusedTextColor = palette.textPrimary,
                 unfocusedTextColor = palette.textPrimary
             )
@@ -286,7 +251,7 @@ fun ExploreSettingsSubView(
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = passengerName,
-                onValueChange = { passengerName = it.take(40) },
+                onValueChange = { passengerName = it.uppercase().take(28) },
                 label = { Text(Strings.t(lang, "settings.paxName")) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -298,11 +263,55 @@ fun ExploreSettingsSubView(
                 value = homeBase,
                 onValueChange = { homeBase = it.uppercase().filter { ch -> ch in 'A'..'Z' }.take(3) },
                 label = { Text(Strings.t(lang, "settings.homeBase")) },
+                supportingText = {
+                    val ap = ui.db?.airportByIata?.get(homeBase)
+                    if (ap != null) Text("${ap.iata} · ${ap.displayCity(lang)}", color = palette.accent)
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
+            // Home Base Quick Chips (restored from Web!)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("TPE", "TSA", "KHH", "NRT", "HND", "HKG").forEach { code ->
+                    LiquidTonalSurface(
+                        selected = homeBase == code,
+                        cornerRadius = 999.dp,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                        onClick = { homeBase = code }
+                    ) {
+                        Text(code, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont), color = if (homeBase == code) palette.accent else palette.textSecondary)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(Strings.t(lang, "settings.defaultSeat"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                listOf("01A", "04K", "12A", "24C", "31F").forEach { seat ->
+                    LiquidTonalSurface(
+                        selected = defaultSeat == seat,
+                        cornerRadius = 999.dp,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                        onClick = { defaultSeat = seat }
+                    ) {
+                        Text(
+                            Strings.t(lang, "dispatch.seat.$seat"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (defaultSeat == seat) palette.accent else palette.textPrimary
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -312,7 +321,7 @@ fun ExploreSettingsSubView(
                 Text(Strings.t(lang, "settings.autoAudio"), style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, modifier = Modifier.weight(1f))
                 IosToggleSwitch(checked = autoAudio, onCheckedChange = { autoAudio = it })
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -329,6 +338,7 @@ fun ExploreSettingsSubView(
                         displayName = displayName,
                         passengerName = passengerName,
                         homeBase = homeBase,
+                        defaultSeat = defaultSeat,
                         language = lang,
                         autoAudio = autoAudio,
                         chimeEnabled = chimeEnabled
@@ -340,54 +350,46 @@ fun ExploreSettingsSubView(
             )
         }
 
-        // 5. Schema v2 Local JSON Backup & Restore (Monochrome glass rows matching easymoneysniper)
-        IosGroupedSection(title = Strings.t(lang, "settings.backupKicker")) {
-            SettingsActionRow(
-                icon = Icons.Rounded.CloudUpload,
-                label = Strings.t(lang, "settings.exportBtn"),
-                onClick = onExportJsonClick,
-                modifier = Modifier.testTag("settings_export_json_btn")
-            )
-            IosInsetDivider(58.dp)
-            SettingsActionRow(
-                icon = Icons.Rounded.CloudDownload,
-                label = Strings.t(lang, "settings.importMergeBtn"),
-                onClick = onImportMergeClick,
-                modifier = Modifier.testTag("settings_import_merge_btn")
-            )
-            IosInsetDivider(58.dp)
-            SettingsActionRow(
-                icon = Icons.Rounded.Restore,
-                label = Strings.t(lang, "settings.importReplaceBtn"),
-                onClick = onImportReplaceClick,
-                modifier = Modifier.testTag("settings_import_replace_btn")
-            )
+        // 5. Schema v2 Backup & Restore with Summary
+        IosGroupedSection(
+            title = "${Strings.t(lang, "settings.backupKicker")} · ${
+                Strings.t(lang, "settings.backupSummary", mapOf("flights" to ui.logbook.size, "tags" to acc.tags.size))
+            }"
+        ) {
+            SettingsActionRow(Icons.Rounded.CloudUpload, Strings.t(lang, "settings.exportBtn"), onExportJsonClick, Modifier.testTag("settings_export_json_btn"))
+            IosInsetDivider(56.dp)
+            SettingsActionRow(Icons.Rounded.CloudDownload, Strings.t(lang, "settings.importMergeBtn"), onImportMergeClick, Modifier.testTag("settings_import_merge_btn"))
+            IosInsetDivider(56.dp)
+            SettingsActionRow(Icons.Rounded.Restore, Strings.t(lang, "settings.importReplaceBtn"), onImportReplaceClick, Modifier.testTag("settings_import_replace_btn"))
         }
 
-        // 6. Data Management & About Developer Card Trigger
+        // 6. Data Management & About
         IosGroupedSection(title = Strings.t(lang, "settings.dataKicker")) {
-            SettingsActionRow(
-                icon = Icons.Rounded.MyLocation,
-                label = Strings.t(lang, "settings.resetLocBtn"),
-                onClick = { vm.unlockLocationToHomeBase() },
-                modifier = Modifier.testTag("settings_reset_loc_btn")
-            )
-            IosInsetDivider(58.dp)
-            SettingsActionRow(
-                icon = Icons.Rounded.DeleteOutline,
-                iconTint = palette.semanticRed,
-                label = Strings.t(lang, "settings.clearLogBtn"),
-                onClick = { showClearConfirm = true }
-            )
-            IosInsetDivider(58.dp)
-            SettingsActionRow(
-                icon = Icons.Rounded.Info,
-                label = Strings.t(lang, "settings.aboutRow"),
-                showChevron = true,
-                onClick = { showAboutModal = true },
-                modifier = Modifier.testTag("settings_about_row")
-            )
+            SettingsActionRow(Icons.Rounded.MyLocation, Strings.t(lang, "settings.resetLocBtn"), { showResetLocConfirm = true }, Modifier.testTag("settings_reset_loc_btn"))
+            IosInsetDivider(56.dp)
+            SettingsActionRow(Icons.Rounded.DeleteOutline, Strings.t(lang, "settings.clearLogBtn"), { showClearConfirm = true }, iconTint = palette.semanticAmber)
+            IosInsetDivider(56.dp)
+            SettingsActionRow(Icons.Rounded.RestartAlt, Strings.t(lang, "settings.factoryResetBtn"), { showFactoryConfirm = true }, iconTint = palette.semanticRed)
+            IosInsetDivider(56.dp)
+            SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), { showAboutModal = true }, Modifier.testTag("settings_about_row"), showChevron = true)
         }
+    }
+
+    if (showResetLocConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetLocConfirm = false },
+            containerColor = palette.sheetBg,
+            title = { Text(Strings.t(lang, "settings.resetLocBtn"), color = palette.textPrimary) },
+            text = { Text(Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to acc.homeBase)), color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = { vm.unlockLocationToHomeBase(); showResetLocConfirm = false }) {
+                    Text(Strings.t(lang, "common.confirm"), color = palette.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetLocConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.textSecondary) }
+            }
+        )
     }
 
     if (showClearConfirm) {
@@ -397,38 +399,46 @@ fun ExploreSettingsSubView(
             title = { Text(Strings.t(lang, "settings.clearLogBtn"), color = palette.textPrimary) },
             text = {
                 Text(
-                    if (lang == AppLang.EN) "This removes all locally stored flight records on this device."
-                    else "這將清除本機所有飛行日誌紀錄（雲端或備份檔案不受影響）。",
+                    if (lang == AppLang.EN) "Remove all locally stored flights?" else "確定清空本機所有飛行日誌？",
                     color = palette.textSecondary
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.clearLocalLogbook()
-                    showClearConfirm = false
-                }) {
-                    Text(if (lang == AppLang.EN) "Clear" else "確認清空", color = palette.semanticRed)
+                TextButton(onClick = { vm.clearLocalLogbook(); showClearConfirm = false }) {
+                    Text(Strings.t(lang, "common.confirm"), color = palette.semanticRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text(if (lang == AppLang.EN) "Cancel" else "取消", color = palette.accent)
-                }
+                TextButton(onClick = { showClearConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.accent) }
             }
         )
     }
 
-    // Floating iOS Liquid Glass Developer Card Modal (matching easymoneysniper Screenshot #3)
-    if (showAboutModal) {
-        DeveloperAboutModal(
-            lang = lang,
-            onDismiss = { showAboutModal = false }
+    if (showFactoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showFactoryConfirm = false },
+            containerColor = palette.sheetBg,
+            title = { Text(Strings.t(lang, "settings.factoryResetBtn"), color = palette.semanticRed) },
+            text = { Text(Strings.t(lang, "settings.factoryResetConfirm"), color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = { vm.factoryResetLocalData(); showFactoryConfirm = false }) {
+                    Text(Strings.t(lang, "common.confirm"), color = palette.semanticRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFactoryConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.accent) }
+            }
         )
+    }
+
+    if (showAboutModal) {
+        DeveloperAboutModal(ui = ui, lang = lang, onDismiss = { showAboutModal = false })
     }
 }
 
 @Composable
 private fun DeveloperAboutModal(
+    ui: FocusFlightUiState,
     lang: AppLang,
     onDismiss: () -> Unit
 ) {
@@ -440,31 +450,16 @@ private fun DeveloperAboutModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            palette.bgTop.copy(alpha = 0.96f),
-                            palette.bgMid.copy(alpha = 0.96f),
-                            palette.bgBottom.copy(alpha = 0.96f)
-                        )
-                    )
-                )
+                .background(palette.bgTop.copy(alpha = 0.94f))
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(20.dp)
         ) {
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .testTag("about_modal_close_btn")
+                modifier = Modifier.align(Alignment.TopStart).testTag("about_modal_close_btn")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = if (lang == AppLang.EN) "Close" else "關閉",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(24.dp)
-                )
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = palette.textPrimary)
             }
 
             IosGlassCard(
@@ -474,45 +469,33 @@ private fun DeveloperAboutModal(
                     .testTag("about_developer_card"),
                 cornerRadius = 28.dp,
                 elevated = true,
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 34.dp)
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 32.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Code,
-                        contentDescription = null,
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(44.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.focus_flight_icon),
+                        contentDescription = "Focus Flight",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(64.dp)
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        text = "Focus Flight",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = palette.textPrimary
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = Strings.t(lang, "about.version"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary
-                    )
-                    Spacer(Modifier.height(26.dp))
-                    Text(
-                        text = Strings.t(lang, "about.developer"),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textMuted
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = Strings.t(lang, "settings.aboutDev"),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = palette.textPrimary
-                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text("Focus Flight", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                    Text(Strings.t(lang, "about.version"), style = MaterialTheme.typography.labelMedium, color = palette.accent)
+                    if (ui.db != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "${ui.db.airports.size} airports · ${ui.db.airlines.size} airlines",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = palette.textMuted
+                        )
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Text(Strings.t(lang, "about.developer"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                    Spacer(Modifier.height(4.dp))
+                    Text(Strings.t(lang, "settings.aboutDev"), style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                 }
             }
         }
@@ -532,31 +515,16 @@ private fun SettingsActionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 54.dp)
             .iosPressClickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        LiquidIconCircle(
-            icon = icon,
-            size = 34.dp,
-            iconSize = 18.dp,
-            tint = iconTint ?: palette.textPrimary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textPrimary,
-            modifier = Modifier.weight(1f)
-        )
+        LiquidIconCircle(icon = icon, size = 34.dp, iconSize = 18.dp, tint = iconTint ?: palette.textPrimary)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, modifier = Modifier.weight(1f))
         if (showChevron) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = palette.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -571,65 +539,41 @@ private fun ThemeOptionPill(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
-    Row(
-        modifier = modifier
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                if (isSelected) Color.White.copy(alpha = 0.16f)
-                else Color.White.copy(alpha = 0.06f)
-            )
-            .border(
-                width = if (isSelected) 1.3.dp else 0.85.dp,
-                brush = if (isSelected) {
-                    Brush.linearGradient(
-                        listOf(
-                            themePal.accent.copy(alpha = 0.90f),
-                            Color.White.copy(alpha = 0.45f)
-                        )
-                    )
-                } else {
-                    Brush.linearGradient(listOf(palette.glassBorder, palette.glassBorder.copy(alpha = 0.4f)))
-                },
-                shape = RoundedCornerShape(22.dp)
-            )
-            .iosPressClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    LiquidTonalSurface(
+        selected = isSelected,
+        accentColor = themePal.accent,
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 54.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(themePal.swatchColors))
-                .border(1.1.dp, Color.White.copy(alpha = 0.50f), CircleShape),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(themePal.swatchColors))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                }
             }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = palette.textPrimary,
-            maxLines = 1,
-            modifier = Modifier.weight(1f)
-        )
-        if (!badge.isNullOrBlank()) {
-            IosBadgePill(
-                text = badge,
-                color = themePal.accent,
-                background = themePal.accent.copy(alpha = 0.16f)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                color = palette.textPrimary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
             )
+            if (!badge.isNullOrBlank()) {
+                IosBadgePill(text = badge, color = themePal.accent)
+            }
         }
     }
 }

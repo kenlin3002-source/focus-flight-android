@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,13 +23,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.*
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
@@ -32,7 +43,12 @@ import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
 import com.example.ui.components.AirlineLogoBadge
 import com.example.ui.components.Globe3DCanvas
+import com.example.ui.components.RadarMapCanvas
 import com.example.ui.theme.*
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 @Composable
 fun ExploreHubScreen(
@@ -46,25 +62,39 @@ fun ExploreHubScreen(
     val lang = ui.lang
     val visited = remember(ui.logbook) { AnalyticsEngine.buildVisitedAirports(ui.logbook) }
 
-    // System back returns from subviews to Explore Hub
     BackHandler(enabled = ui.exploreSubView != ExploreSubView.HUB) {
         vm.backFromExploreSubView()
     }
 
-    when (ui.exploreSubView) {
-        ExploreSubView.HUB -> ExploreBentoHub(ui, visited, vm, modifier)
-        ExploreSubView.GLOBE -> ExploreGlobeSubView(ui, visited, vm, modifier)
-        ExploreSubView.AIRPORTS -> ExploreAirportsSubView(ui, visited, vm, modifier)
-        ExploreSubView.WALLET -> ExploreWalletSubView(ui, vm, modifier)
-        ExploreSubView.TAGS -> ExploreTagsSubView(ui, vm, modifier)
-        ExploreSubView.SETTINGS -> ExploreSettingsSubView(
-            ui = ui,
-            vm = vm,
-            onExportJsonClick = onExportJsonClick,
-            onImportMergeClick = onImportMergeClick,
-            onImportReplaceClick = onImportReplaceClick,
-            modifier = modifier
-        )
+    // Smooth iOS push/pop transition between Explore Hub & SubViews
+    AnimatedContent(
+        targetState = ui.exploreSubView,
+        transitionSpec = {
+            if (targetState != ExploreSubView.HUB && initialState == ExploreSubView.HUB) {
+                (slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(200)) { -it / 6 } + fadeOut(tween(150)))
+            } else {
+                (slideInHorizontally(tween(240)) { -it / 4 } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(200)) { it / 6 } + fadeOut(tween(150)))
+            }
+        },
+        label = "exploreSubTransition"
+    ) { sub ->
+        when (sub) {
+            ExploreSubView.HUB -> ExploreBentoHub(ui, visited, vm, modifier)
+            ExploreSubView.GLOBE -> ExploreGlobeSubView(ui, visited, vm, modifier)
+            ExploreSubView.AIRPORTS -> ExploreAirportsSubView(ui, visited, vm, modifier)
+            ExploreSubView.WALLET -> ExploreWalletSubView(ui, vm, modifier)
+            ExploreSubView.TAGS -> ExploreTagsSubView(ui, vm, modifier)
+            ExploreSubView.SETTINGS -> ExploreSettingsSubView(
+                ui = ui,
+                vm = vm,
+                onExportJsonClick = onExportJsonClick,
+                onImportMergeClick = onImportMergeClick,
+                onImportReplaceClick = onImportReplaceClick,
+                modifier = modifier
+            )
+        }
     }
 
     val detail = ui.selectedTicketDetail
@@ -90,20 +120,19 @@ private fun ExploreBentoHub(
 ) {
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
+    val latestFlight = ui.logbook.firstOrNull()
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
+            .padding(top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column {
-            Text(Strings.t(lang, "explore.kicker"), style = MaterialTheme.typography.labelSmall, color = palette.accent)
-            Text(Strings.t(lang, "explore.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-        }
+        Text(Strings.t(lang, "explore.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
 
-        // Hero Live Mini 3D Globe Card
+        // 1. Hero Live 3D Globe Card
         IosGlassCard(
             modifier = Modifier
                 .iosPressClickable { vm.openExploreSubView(ExploreSubView.GLOBE) }
@@ -119,10 +148,10 @@ private fun ExploreBentoHub(
                     showControls = false,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
+                        .height(174.dp)
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -137,102 +166,193 @@ private fun ExploreBentoHub(
                         color = palette.textSecondary
                     )
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textSecondary)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
             }
         }
 
-        // 2-column Bento row with cohesive monochrome LiquidIconCircle medallions
+        // 2. Signature 2-Column Bento Row (Web-Craft: A359 deco Airports Card + Live Chips Tags Card)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BentoTile(
-                icon = Icons.Rounded.Public,
-                title = Strings.t(lang, "explore.airports.title"),
-                sub = "${visited.size} · ${Strings.t(lang, "explore.airports.sub")}",
-                onClick = { vm.openExploreSubView(ExploreSubView.AIRPORTS) },
+            IosGlassCard(
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("explore_airports_card")
-            )
-            BentoTile(
-                icon = Icons.Rounded.LocalOffer,
-                title = Strings.t(lang, "explore.tags.title"),
-                sub = Strings.t(lang, "explore.tags.sub", mapOf("count" to ui.account.tags.size)),
-                onClick = { vm.openExploreSubView(ExploreSubView.TAGS) },
+                    .height(164.dp)
+                    .iosPressClickable { vm.openExploreSubView(ExploreSubView.AIRPORTS) }
+                    .testTag("explore_airports_card"),
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data("file:///android_asset/aircraft/a359.png")
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .width(104.dp)
+                            .height(42.dp)
+                            .offset(x = 12.dp, y = (-4).dp)
+                            .alpha(if (palette.isDark) 0.55f else 0.72f)
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            Strings.t(lang, "explore.airports.title"),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Column {
+                                Text(
+                                    text = "${visited.size}",
+                                    style = MaterialTheme.typography.displayMedium,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = Strings.t(lang, "explore.airports.sub"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
+                        }
+                    }
+                }
+            }
+
+            IosGlassCard(
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("explore_tags_card")
-            )
+                    .height(164.dp)
+                    .iosPressClickable { vm.openExploreSubView(ExploreSubView.TAGS) }
+                    .testTag("explore_tags_card"),
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Live monochrome tag icon chips preview
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ui.account.tags.take(3).forEach { tag ->
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.tonalFill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FocusTagIcon(tagId = tag.id, iconKey = tag.icon, tint = palette.accent, size = 15.dp)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column {
+                            Text(Strings.t(lang, "explore.tags.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                            Text(
+                                Strings.t(lang, "explore.tags.sub", mapOf("count" to ui.account.tags.size)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
+                    }
+                }
+            }
         }
 
-        // Boarding Pass Wallet Card
-        BentoWideRow(
-            icon = Icons.Rounded.ConfirmationNumber,
-            title = Strings.t(lang, "explore.wallet.title"),
-            sub = if (ui.logbook.isEmpty()) Strings.t(lang, "explore.wallet.subEmpty")
-            else Strings.t(lang, "explore.wallet.count", mapOf("count" to ui.logbook.size)),
-            onClick = { vm.openExploreSubView(ExploreSubView.WALLET) },
-            modifier = Modifier.testTag("explore_wallet_card")
-        )
-
-        // Settings + Hybrid Offline / Google Sync Entry Card
-        BentoWideRow(
-            icon = Icons.Rounded.Settings,
-            title = Strings.t(lang, "explore.settings.title"),
-            sub = buildString {
-                append(Strings.t(lang, "explore.settings.sub", mapOf("name" to ui.account.displayName, "base" to ui.account.homeBase)))
-                append(" · ")
-                append(if (ui.cloudAuth.isSignedIn) "Google Cloud" else if (lang == AppLang.EN) "Offline" else "純離線")
-            },
-            onClick = { vm.openExploreSubView(ExploreSubView.SETTINGS) },
-            modifier = Modifier.testTag("explore_settings_card")
-        )
-    }
-}
-
-@Composable
-private fun BentoTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    sub: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    IosGlassCard(
-        modifier = modifier.iosPressClickable(onClick = onClick),
-        contentPadding = PaddingValues(15.dp)
-    ) {
-        LiquidIconCircle(icon = icon, size = 40.dp, iconSize = 20.dp)
-        Spacer(Modifier.height(12.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-        Spacer(Modifier.height(2.dp))
-        Text(sub, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun BentoWideRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    sub: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    IosGlassCard(
-        modifier = modifier.iosPressClickable(onClick = onClick),
-        contentPadding = PaddingValues(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        // 3. Boarding Pass Wallet Bento Card with Peeking Mini Ticket (restored from Web!)
+        IosGlassCard(
+            modifier = Modifier
+                .iosPressClickable { vm.openExploreSubView(ExploreSubView.WALLET) }
+                .testTag("explore_wallet_card"),
+            contentPadding = PaddingValues(15.dp)
         ) {
-            LiquidIconCircle(icon = icon, size = 42.dp, iconSize = 20.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (latestFlight != null) {
+                LiquidTonalSurface(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(latestFlight.originIata, style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            PlaneVectorIcon(tint = palette.accent, size = 14.dp, rotationDeg = 90f)
+                            Text(latestFlight.destIata, style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                        }
+                        Text(
+                            text = "${latestFlight.flightNumber} · ${AviationEngine.formatDurationCompact(latestFlight.blockDurationMin)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textSecondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LiquidIconCircle(icon = Icons.Rounded.ConfirmationNumber, size = 40.dp, iconSize = 19.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(Strings.t(lang, "explore.wallet.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text(
+                        text = if (ui.logbook.isEmpty()) Strings.t(lang, "explore.wallet.subEmpty")
+                        else Strings.t(lang, "explore.wallet.count", mapOf("count" to ui.logbook.size)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
+            }
+        }
+
+        // 4. Settings Entry Card
+        IosGlassCard(
+            modifier = Modifier
+                .iosPressClickable { vm.openExploreSubView(ExploreSubView.SETTINGS) }
+                .testTag("explore_settings_card"),
+            contentPadding = PaddingValues(15.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LiquidIconCircle(icon = Icons.Rounded.Settings, size = 40.dp, iconSize = 19.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(Strings.t(lang, "explore.settings.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text(
+                        text = buildString {
+                            append(Strings.t(lang, "explore.settings.sub", mapOf("name" to ui.account.displayName, "base" to ui.account.homeBase)))
+                            if (ui.cloudAuth.isSignedIn) append(" · Cloud")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
+            }
         }
     }
 }
@@ -247,22 +367,22 @@ fun SubViewHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp),
+            .padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextButton(
             onClick = onBack,
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = 44.dp)
                 .testTag("explore_subview_back_btn")
         ) {
             Icon(
                 Icons.AutoMirrored.Rounded.ArrowBackIos,
                 contentDescription = backLabel,
-                tint = palette.textPrimary,
+                tint = palette.accent,
                 modifier = Modifier.size(16.dp)
             )
-            Text(backLabel, color = palette.textPrimary, fontSize = 14.sp)
+            Text(backLabel, color = palette.accent, fontSize = 14.sp)
         }
         Spacer(Modifier.width(4.dp))
         Text(
@@ -284,10 +404,14 @@ private fun ExploreGlobeSubView(
 ) {
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
+    val routeCount = remember(ui.logbook) {
+        ui.logbook.map { if (it.originIata < it.destIata) "${it.originIata}-${it.destIata}" else "${it.destIata}-${it.originIata}" }.toSet().size
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SubViewHeader(
@@ -302,6 +426,7 @@ private fun ExploreGlobeSubView(
                 visitedAirports = visited,
                 interactive = true,
                 showControls = true,
+                hudStatsText = Strings.t(lang, "globe.stats", mapOf("airports" to visited.size, "routes" to routeCount)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -309,11 +434,9 @@ private fun ExploreGlobeSubView(
         }
         Text(
             text = Strings.t(lang, "globe.hint"),
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(bottom = 12.dp)
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textMuted,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
         )
     }
 }
@@ -329,11 +452,17 @@ private fun ExploreAirportsSubView(
     val palette = LocalLiquidPalette.current
     var sortMode by remember { mutableStateOf("newest") }
     var search by remember { mutableStateOf("") }
+    var focusedIata by remember { mutableStateOf<String?>(null) }
 
-    val list = remember(visited, sortMode, search) {
+    val list = remember(visited, sortMode, search, ui.db) {
         val q = search.trim().lowercase()
-        val filtered = if (q.isEmpty()) visited else visited.filter {
-            it.iata.lowercase().contains(q) || it.city.lowercase().contains(q) || it.country.lowercase().contains(q)
+        val filtered = if (q.isEmpty()) visited else visited.filter { ap ->
+            val ref = ui.db?.airportByIata?.get(ap.iata)
+            ap.iata.lowercase().contains(q) ||
+                ap.city.lowercase().contains(q) ||
+                ap.country.lowercase().contains(q) ||
+                (ref?.zh?.lowercase()?.contains(q) == true) ||
+                (ref?.name?.lowercase()?.contains(q) == true)
         }
         when (sortMode) {
             "oldest" -> filtered.sortedBy { it.firstVisitMs }
@@ -341,20 +470,36 @@ private fun ExploreAirportsSubView(
             else -> filtered.sortedByDescending { it.lastVisitMs }
         }
     }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("yy/MM/dd").withZone(ZoneId.systemDefault()) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
+            .padding(top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SubViewHeader(
-            title = Strings.t(lang, "explore.airports.title"),
+            title = "${Strings.t(lang, "explore.airports.title")} (${visited.size})",
             backLabel = Strings.t(lang, "explore.back"),
             onBack = { vm.backFromExploreSubView() }
         )
+
+        // Restored 2D Visited Airports World Dot Map (tap row below to focus!)
+        if (ui.db != null) {
+            IosGlassCard(contentPadding = PaddingValues(12.dp)) {
+                RadarMapCanvas(
+                    worldPolygons = ui.db.worldPolygons,
+                    visitedAirports = visited,
+                    focusedAirportIata = focusedIata,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                )
+            }
+        }
+
         IosSegmentedControl(
             options = listOf(
                 "newest" to Strings.t(lang, "airports.sortNewest"),
@@ -373,39 +518,42 @@ private fun ExploreAirportsSubView(
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.glassBorder,
-                focusedContainerColor = palette.glassInput,
-                unfocusedContainerColor = palette.glassInput,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = palette.tonalFill,
+                unfocusedContainerColor = palette.tonalFill,
                 focusedTextColor = palette.textPrimary,
                 unfocusedTextColor = palette.textPrimary
             ),
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (list.isEmpty()) {
+        if (visited.isEmpty()) {
             IosGlassCard {
                 Text(Strings.t(lang, "airports.empty"), style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+            }
+        } else if (list.isEmpty()) {
+            IosGlassCard {
+                Text(Strings.t(lang, "airports.noMatch"), style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
             }
         } else {
             IosGroupedSection {
                 list.forEachIndexed { idx, ap ->
+                    val lastStr = remember(ap.lastVisitMs) { dateFmt.format(Instant.ofEpochMilli(ap.lastVisitMs)) }
+                    val isFocused = focusedIata == ap.iata
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .background(if (isFocused) palette.accentSoft else Color.Transparent)
+                            .iosPressClickable { focusedIata = ap.iata }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            IosBadgePill(
-                                ap.iata,
-                                color = palette.textPrimary,
-                                background = palette.accentSoft,
-                                mono = true
-                            )
+                            IosBadgePill(ap.iata, color = palette.accent, mono = true)
                             Column {
                                 Text(ap.city, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                                Text(ap.country, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                Text("${ap.country} · $lastStr", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                             }
                         }
                         Text(
@@ -430,8 +578,17 @@ private fun ExploreWalletSubView(
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
     var filterTag by remember { mutableStateOf<String?>(null) }
-    val tickets = remember(ui.logbook, filterTag) {
-        if (filterTag == null) ui.logbook else ui.logbook.filter { it.tagId == filterTag }
+    var search by remember { mutableStateOf("") }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd").withZone(ZoneId.systemDefault()) }
+
+    val tickets = remember(ui.logbook, filterTag, search) {
+        val q = search.trim().lowercase()
+        ui.logbook.filter { r ->
+            (filterTag == null || r.tagId == filterTag) &&
+                (q.isEmpty() || r.originIata.lowercase().contains(q) || r.destIata.lowercase().contains(q) ||
+                    r.flightNumber.lowercase().contains(q) || r.focusGoal.lowercase().contains(q) ||
+                    r.originCity.lowercase().contains(q) || r.destCity.lowercase().contains(q))
+        }
     }
 
     Column(
@@ -439,7 +596,7 @@ private fun ExploreWalletSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
+            .padding(top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SubViewHeader(
@@ -448,14 +605,29 @@ private fun ExploreWalletSubView(
             onBack = { vm.backFromExploreSubView() }
         )
 
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text(Strings.t(lang, "tickets.search")) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = palette.accent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = palette.tonalFill,
+                unfocusedContainerColor = palette.tonalFill,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            WalletTagChip(
-                label = Strings.t(lang, "tickets.allTags"),
-                selected = filterTag == null
-            ) { filterTag = null }
+            WalletTagChip(label = Strings.t(lang, "tickets.allTags"), selected = filterTag == null) { filterTag = null }
             ui.account.tags.forEach { t ->
                 WalletTagChip(
                     label = Strings.tagDisplayName(lang, t.id, t.name),
@@ -472,6 +644,10 @@ private fun ExploreWalletSubView(
             }
         } else {
             tickets.forEach { rec ->
+                val dateLabel = remember(rec.completedAtIso) {
+                    runCatching { dateFmt.format(Instant.ofEpochMilli(AnalyticsEngine.parseEpochMs(rec.completedAtIso))) }
+                        .getOrDefault(rec.completedAtIso.take(10))
+                }
                 IosGlassCard(
                     modifier = Modifier.iosPressClickable { vm.openTicketDetail(rec) }
                 ) {
@@ -482,7 +658,10 @@ private fun ExploreWalletSubView(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AirlineLogoBadge(rec.airlineIata, rec.airlineColor, ui.db, size = 32.dp)
-                            Text(rec.flightNumber, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
+                            Column {
+                                Text(rec.flightNumber, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
+                                Text(dateLabel, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = palette.textMuted)
+                            }
                         }
                         IosBadgePill(
                             text = if (rec.status == "diverted") Strings.t(lang, "tickets.diverted") else Strings.t(lang, "tickets.landed"),
@@ -496,12 +675,19 @@ private fun ExploreWalletSubView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(rec.originIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text(rec.originIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont), color = palette.textPrimary)
                             Text(rec.originCity, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                         }
-                        Text("─── ✈ ───", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            PlaneVectorIcon(tint = palette.accent, size = 16.dp, rotationDeg = 90f)
+                            Text(
+                                text = "${AviationEngine.formatDurationCompact(rec.blockDurationMin)} · ${rec.distanceKm} km",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
+                                color = palette.textMuted
+                            )
+                        }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(rec.destIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text(rec.destIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont), color = palette.textPrimary)
                             Text(rec.destCity, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                         }
                     }
@@ -511,16 +697,8 @@ private fun ExploreWalletSubView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            FocusTagIcon(
-                                tagId = rec.tagId,
-                                iconKey = rec.tagIcon,
-                                tint = palette.textSecondary,
-                                size = 14.dp
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            FocusTagIcon(tagId = rec.tagId, iconKey = rec.tagIcon, tint = palette.textSecondary, size = 14.dp)
                             Text(
                                 "${Strings.tagDisplayName(lang, rec.tagId, rec.tagLabel)} · ${rec.seat}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -528,7 +706,8 @@ private fun ExploreWalletSubView(
                             )
                         }
                         Text(
-                            text = rec.focusScore?.let { "Score $it/100" } ?: Strings.t(lang, "tickets.unrated"),
+                            text = rec.focusScore?.let { Strings.t(lang, "tickets.scoreFmt", mapOf("score" to it)) }
+                                ?: Strings.t(lang, "tickets.unrated"),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                             color = palette.accent
                         )
@@ -548,30 +727,23 @@ private fun WalletTagChip(
     onClick: () -> Unit
 ) {
     val palette = LocalLiquidPalette.current
-    Row(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .background(if (selected) palette.accentSoft else Color.White.copy(alpha = 0.06f))
-            .border(0.85.dp, if (selected) palette.accent else palette.glassBorder, CircleShape)
-            .iosPressClickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    LiquidTonalSurface(
+        selected = selected,
+        cornerRadius = 999.dp,
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+        onClick = onClick
     ) {
-        if (tagId != null && iconKey != null) {
-            FocusTagIcon(
-                tagId = tagId,
-                iconKey = iconKey,
-                tint = if (selected) palette.accent else palette.textSecondary,
-                size = 14.dp
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tagId != null && iconKey != null) {
+                FocusTagIcon(
+                    tagId = tagId,
+                    iconKey = iconKey,
+                    tint = if (selected) palette.accent else palette.textSecondary,
+                    size = 14.dp
+                )
+            }
+            Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) palette.textPrimary else palette.textSecondary)
         }
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) palette.textPrimary else palette.textSecondary
-        )
     }
 }
 
@@ -584,12 +756,10 @@ private fun ExploreTagsSubView(
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
     var tagName by remember { mutableStateOf("") }
-    var selectedColor by remember { mutableStateOf("#9EE0A8") }
-    var selectedIcon by remember { mutableStateOf("auto_awesome") }
-    val softColors = listOf("#9EE0A8", "#F3BE91", "#D9B6E5", "#96D6DF", "#F5D28C", "#EF9A8E")
+    var selectedIcon by remember { mutableStateOf("target") }
     val icons = listOf(
-        "auto_awesome", "school", "code", "menu_book", "edit_note",
-        "work", "target", "palette", "run", "music", "headphones", "coffee"
+        "target", "school", "code", "menu_book", "edit_note",
+        "work", "palette", "headphones", "brain", "run", "music", "coffee"
     )
 
     Column(
@@ -597,7 +767,7 @@ private fun ExploreTagsSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
+            .padding(top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SubViewHeader(
@@ -617,45 +787,26 @@ private fun ExploreTagsSubView(
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = palette.accent,
-                    unfocusedBorderColor = palette.glassBorder,
-                    focusedContainerColor = palette.glassInput,
-                    unfocusedContainerColor = palette.glassInput,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = palette.tonalFill,
+                    unfocusedContainerColor = palette.tonalFill,
                     focusedTextColor = palette.textPrimary,
                     unfocusedTextColor = palette.textPrimary
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                softColors.forEach { hex ->
-                    val c = parseHexColor(hex)
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(c)
-                            .border(if (selectedColor == hex) 2.5.dp else 0.dp, Color.White, CircleShape)
-                            .iosPressClickable { selectedColor = hex }
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 icons.forEach { ic ->
                     val isSel = selectedIcon == ic
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (isSel) palette.accentSoft else Color.White.copy(alpha = 0.06f))
-                            .border(0.9.dp, if (isSel) palette.accent else palette.glassBorder, CircleShape)
-                            .iosPressClickable { selectedIcon = ic },
-                        contentAlignment = Alignment.Center
+                    LiquidTonalSurface(
+                        selected = isSel,
+                        cornerRadius = 999.dp,
+                        contentPadding = PaddingValues(10.dp),
+                        onClick = { selectedIcon = ic }
                     ) {
                         FocusTagIcon(
                             tagId = "",
@@ -671,7 +822,7 @@ private fun ExploreTagsSubView(
                 text = Strings.t(lang, "tags.addBtn"),
                 enabled = tagName.isNotBlank(),
                 onClick = {
-                    vm.addFocusTag(tagName, selectedColor, selectedIcon)
+                    vm.addFocusTag(tagName, "#F2AD84", selectedIcon)
                     tagName = ""
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -679,41 +830,44 @@ private fun ExploreTagsSubView(
         }
 
         IosGroupedSection(title = Strings.t(lang, "tags.statsTitle")) {
-            val builtIn = setOf("focus", "study", "coding", "read", "write", "work")
             ui.account.tags.forEachIndexed { idx, tag ->
                 val tagFlights = ui.logbook.filter { it.tagId == tag.id }
                 val totalMin = tagFlights.sumOf { it.blockDurationMin }
+                val rated = tagFlights.mapNotNull { it.focusScore }
+                val avgStr = if (rated.isNotEmpty()) " · ${rated.average().roundToInt()}" else ""
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+                                .background(palette.tonalFill),
                             contentAlignment = Alignment.Center
                         ) {
-                            FocusTagIcon(
-                                tagId = tag.id,
-                                iconKey = tag.icon,
-                                tint = palette.textPrimary,
-                                size = 18.dp
-                            )
+                            FocusTagIcon(tagId = tag.id, iconKey = tag.icon, tint = palette.accent, size = 18.dp)
                         }
                         Column {
                             Text(Strings.tagDisplayName(lang, tag.id, tag.name), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                            Text("${tagFlights.size} flights · ${AviationEngine.formatDurationCompact(totalMin)}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                            Text(
+                                text = Strings.t(
+                                    lang,
+                                    "tags.flightsFmt",
+                                    mapOf("count" to tagFlights.size, "dur" to AviationEngine.formatDurationCompact(totalMin))
+                                ) + avgStr,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
                         }
                     }
-                    if (tag.id !in builtIn) {
+                    if (ui.account.tags.size > 1) {
                         IconButton(onClick = { vm.deleteFocusTag(tag.id) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete tag", tint = palette.semanticRed)
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = palette.semanticRed)
                         }
                     }
                 }

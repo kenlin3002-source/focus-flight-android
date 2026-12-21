@@ -11,3 +11,8 @@ local.properties
 build/
 app/build/
 *-debug.log
+
+# Local temporary web reference & handoff (do not commit to Android repo)
+_web_reference/
+HANDOFF.md
+debug.keystore

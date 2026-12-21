@@ -3,16 +3,13 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.Label
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -41,14 +40,14 @@ import com.example.data.FlightLogRecord
 import com.example.data.VisitedAirportStat
 import com.example.ui.theme.LocalLiquidPalette
 import com.example.ui.theme.MonoFont
-import kotlinx.coroutines.delay
 import kotlin.math.*
 import kotlin.random.Random
 
 /**
- * Interactive Apple-style dark obsidian 3D orthographic globe rendered natively in Compose Canvas.
- * Supports smooth inertial drag rotation, zoom, auto-rotate, elevated 3D great-circle flight arcs,
- * glowing airport pins, and frosted IATA label pills.
+ * Crisp, fog-free interactive 3D orthographic globe:
+ * - True sphere clipPath (no jagged horizon chords)
+ * - Sharp coastlines, subtle Fresnel inner rim light, dp-scaled geometry
+ * - 60/120Hz VSync animation via withFrameNanos, pinch-to-zoom, smooth reset, label collision culling
  */
 @Composable
 fun Globe3DCanvas(
@@ -58,59 +57,94 @@ fun Globe3DCanvas(
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
     showControls: Boolean = true,
-    initialAutoRotate: Boolean = true
+    initialAutoRotate: Boolean = true,
+    hudStatsText: String? = null
 ) {
     val textMeasurer = rememberTextMeasurer()
     val palette = LocalLiquidPalette.current
 
-    var rotLon by remember { mutableDoubleStateOf(121.5) }
-    var rotLat by remember { mutableDoubleStateOf(22.0) }
+    val homeLat = remember(visitedAirports) { visitedAirports.firstOrNull()?.lat?.coerceIn(-55.0, 55.0) ?: 23.5 }
+    val homeLon = remember(visitedAirports) { visitedAirports.firstOrNull()?.lon ?: 121.5 }
+
+    var rotLon by remember { mutableDoubleStateOf(homeLon) }
+    var rotLat by remember { mutableDoubleStateOf(homeLat) }
+    var targetLon by remember { mutableStateOf<Double?>(null) }
+    var targetLat by remember { mutableStateOf<Double?>(null) }
     var velLon by remember { mutableDoubleStateOf(0.0) }
     var velLat by remember { mutableDoubleStateOf(0.0) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
+    var targetZoom by remember { mutableFloatStateOf(1.0f) }
     var autoRotate by remember { mutableStateOf(initialAutoRotate) }
     var showLabels by remember { mutableStateOf(true) }
-    var isDragging by remember { mutableStateOf(false) }
+    var isTouching by remember { mutableStateOf(false) }
 
-    // Pre-generate deterministic starfield
     val stars = remember {
         val rng = Random(2026)
-        List(75) {
-            Triple(rng.nextFloat(), rng.nextFloat(), 0.25f + rng.nextFloat() * 0.65f)
-        }
+        List(70) { Triple(rng.nextFloat(), rng.nextFloat(), 0.28f + rng.nextFloat() * 0.62f) }
     }
 
-    // Smooth animation loop (auto-rotate + drag inertia)
-    LaunchedEffect(autoRotate, isDragging) {
+    // Cache great-circle samples & bidirectional route dedupe outside draw pass
+    val cachedArcs = remember(flights) {
+        val seen = HashSet<String>()
+        flights.mapNotNull { r ->
+            val key = if (r.originIata < r.destIata) "${r.originIata}-${r.destIata}" else "${r.destIata}-${r.originIata}"
+            if (!seen.add(key)) return@mapNotNull null
+            val samples = AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 32)
+            val distFactor = (r.distanceKm / 12000.0).coerceIn(0.045, 0.22).toFloat()
+            samples to distFactor
+        }.take(48)
+    }
+
+    // VSync frame loop (60/120Hz smooth delta timing)
+    LaunchedEffect(autoRotate, isTouching) {
+        var lastNanos = withFrameNanos { it }
         while (true) {
-            delay(24)
-            if (!isDragging) {
-                if (abs(velLon) > 0.02 || abs(velLat) > 0.02) {
-                    rotLon = wrapDeg(rotLon + velLon)
-                    rotLat = (rotLat + velLat).coerceIn(-70.0, 70.0)
-                    velLon *= 0.92
-                    velLat *= 0.92
+            val now = withFrameNanos { it }
+            val dt = ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
+            lastNanos = now
+
+            // Smooth zoom easing
+            if (abs(targetZoom - zoom) > 0.002f) {
+                zoom += ((targetZoom - zoom) * (1.0 - exp(-10.0 * dt))).toFloat()
+            }
+
+            if (!isTouching) {
+                val tLon = targetLon
+                val tLat = targetLat
+                if (tLon != null && tLat != null) {
+                    val dLon = wrapDeg(tLon - rotLon)
+                    val dLat = tLat - rotLat
+                    val step = 1.0 - exp(-7.5 * dt)
+                    rotLon = wrapDeg(rotLon + dLon * step)
+                    rotLat = (rotLat + dLat * step).coerceIn(-70.0, 70.0)
+                    if (abs(dLon) < 0.2 && abs(dLat) < 0.2) {
+                        targetLon = null
+                        targetLat = null
+                    }
+                } else if (abs(velLon) > 0.015 || abs(velLat) > 0.015) {
+                    rotLon = wrapDeg(rotLon + velLon * (dt * 60.0))
+                    rotLat = (rotLat + velLat * (dt * 60.0)).coerceIn(-72.0, 72.0)
+                    val decay = 0.92.pow(dt * 60.0)
+                    velLon *= decay
+                    velLat *= decay
                 } else if (autoRotate) {
-                    rotLon = wrapDeg(rotLon + 0.28)
+                    rotLon = wrapDeg(rotLon + 10.5 * dt)
                 }
             }
         }
     }
 
-    // Deduplicate route pairs for cleaner rendering
-    val uniqueArcs = remember(flights) {
-        flights.distinctBy { "${it.originIata}-${it.destIata}" }.take(40)
-    }
+    val sphereClipPath = remember { Path() }
+    val scratchPath = remember { Path() }
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.radialGradient(
-                    listOf(Color(0xFF0A0E14), Color(0xFF05070A))
+                    listOf(palette.mapOceanTop, palette.mapOceanBottom)
                 )
             )
-            .border(0.9.dp, palette.glassBorder, RoundedCornerShape(26.dp))
     ) {
         Canvas(
             modifier = Modifier
@@ -118,69 +152,52 @@ fun Globe3DCanvas(
                 .then(
                     if (interactive) {
                         Modifier.pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    isDragging = true
-                                    velLon = 0.0
-                                    velLat = 0.0
-                                },
-                                onDragEnd = { isDragging = false },
-                                onDragCancel = { isDragging = false },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val sensitivity = 0.32 / zoom
-                                    val dLon = -dragAmount.x * sensitivity
-                                    val dLat = dragAmount.y * sensitivity
-                                    rotLon = wrapDeg(rotLon + dLon)
-                                    rotLat = (rotLat + dLat).coerceIn(-72.0, 72.0)
-                                    velLon = dLon * 0.6
-                                    velLat = dLat * 0.6
+                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                isTouching = false
+                                targetLon = null
+                                targetLat = null
+                                if (abs(gestureZoom - 1f) > 0.001f) {
+                                    targetZoom = (targetZoom * gestureZoom).coerceIn(0.75f, 2.4f)
+                                    zoom = targetZoom
                                 }
-                            )
+                                val sensitivity = 0.28 / zoom
+                                val dLon = -pan.x * sensitivity
+                                val dLat = pan.y * sensitivity
+                                rotLon = wrapDeg(rotLon + dLon)
+                                rotLat = (rotLat + dLat).coerceIn(-72.0, 72.0)
+                                velLon = dLon * 0.45
+                                velLat = dLat * 0.45
+                            }
                         }
                     } else Modifier
                 )
         ) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
-            val radius = (min(size.width, size.height) * 0.41f * zoom).coerceAtLeast(40f)
+            val radius = (min(size.width, size.height) * 0.415f * zoom).coerceAtLeast(40f)
+            val dp1 = 1.dp.toPx()
 
-            // 1. Crisp pinpoint starfield (no hazy fog)
+            // 1. Crisp starfield
             stars.forEach { (sx, sy, alpha) ->
                 drawCircle(
-                    color = Color.White.copy(alpha = alpha * 0.55f),
-                    radius = if (alpha > 0.72f) 1.35f else 0.85f,
+                    color = Color.White.copy(alpha = alpha * 0.45f),
+                    radius = if (alpha > 0.72f) dp1 * 1.0f else dp1 * 0.6f,
                     center = Offset(sx * size.width, sy * size.height)
                 )
             }
 
-            // 2. Razor-thin optical atmosphere edge (eliminates foggy halo)
+            // 2. Razor-thin optical edge aura (no hazy fog)
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.92f to Color.Transparent,
-                        0.97f to palette.accent.copy(alpha = 0.16f),
+                        0.95f to Color.Transparent,
+                        0.985f to palette.accent.copy(alpha = 0.22f),
                         1.0f to Color.Transparent
                     ),
                     center = Offset(cx, cy),
-                    radius = radius * 1.045f
+                    radius = radius * 1.028f
                 ),
-                radius = radius * 1.045f,
-                center = Offset(cx, cy)
-            )
-
-            // 3. Deep crystal-clear dark ocean sphere
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF101924),
-                        Color(0xFF091019),
-                        Color(0xFF04070C)
-                    ),
-                    center = Offset(cx - radius * 0.30f, cy - radius * 0.30f),
-                    radius = radius * 1.32f
-                ),
-                radius = radius,
+                radius = radius * 1.028f,
                 center = Offset(cx, cy)
             )
 
@@ -202,119 +219,123 @@ fun Globe3DCanvas(
                 return Triple(cx + (x * r).toFloat(), cy - (y * r).toFloat(), z)
             }
 
-            // 4. Subtle 30-degree orthographic graticule
-            val gratColor = Color.White.copy(alpha = 0.055f)
-            for (lat in -60..60 step 30) {
-                val p = Path()
-                var penDown = false
-                for (lon in -180..180 step 10) {
-                    val (px, py, z) = project3D(lat.toDouble(), lon.toDouble())
-                    if (z > 0.0) {
-                        if (!penDown) {
-                            p.moveTo(px, py)
-                            penDown = true
+            // 3. Strictly clipped sphere interior (ocean + graticule + crisp coastlines + Fresnel rim)
+            sphereClipPath.reset()
+            sphereClipPath.addOval(Rect(cx - radius, cy - radius, cx + radius, cy + radius))
+            clipPath(sphereClipPath) {
+                // Ocean sphere with subtle directional sun specular
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.mapOceanTop.copy(alpha = 1f),
+                            palette.mapOceanBottom,
+                            Color(0xFF05070A)
+                        ),
+                        center = Offset(cx - radius * 0.34f, cy - radius * 0.34f),
+                        radius = radius * 1.38f
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
+
+                // Subtle 30-degree graticule
+                val gratColor = palette.mapGrid
+                for (lat in -60..60 step 30) {
+                    scratchPath.reset()
+                    var penDown = false
+                    for (lon in -180..180 step 10) {
+                        val (px, py, z) = project3D(lat.toDouble(), lon.toDouble())
+                        if (z > 0.0) {
+                            if (!penDown) { scratchPath.moveTo(px, py); penDown = true }
+                            else scratchPath.lineTo(px, py)
+                        } else penDown = false
+                    }
+                    drawPath(scratchPath, gratColor, style = Stroke(width = dp1 * 0.65f))
+                }
+                for (lon in -150..180 step 30) {
+                    scratchPath.reset()
+                    var penDown = false
+                    for (lat in -85..85 step 10) {
+                        val (px, py, z) = project3D(lat.toDouble(), lon.toDouble())
+                        if (z > 0.0) {
+                            if (!penDown) { scratchPath.moveTo(px, py); penDown = true }
+                            else scratchPath.lineTo(px, py)
+                        } else penDown = false
+                    }
+                    drawPath(scratchPath, gratColor, style = Stroke(width = dp1 * 0.65f))
+                }
+
+                // Crisp Natural Earth landmasses & coastlines
+                for (poly in worldPolygons) {
+                    scratchPath.reset()
+                    var visibleCount = 0
+                    var started = false
+                    for ((lon, lat) in poly) {
+                        val (px, py, z) = project3D(lat, lon)
+                        if (z > -0.02) {
+                            visibleCount++
+                            if (!started) { scratchPath.moveTo(px, py); started = true }
+                            else scratchPath.lineTo(px, py)
                         } else {
-                            p.lineTo(px, py)
+                            val dx = px - cx
+                            val dy = py - cy
+                            val dist = hypot(dx, dy).coerceAtLeast(1f)
+                            val hx = cx + (dx / dist) * (radius * 1.02f)
+                            val hy = cy + (dy / dist) * (radius * 1.02f)
+                            if (!started) { scratchPath.moveTo(hx, hy); started = true }
+                            else scratchPath.lineTo(hx, hy)
                         }
-                    } else {
-                        penDown = false
+                    }
+                    if (visibleCount >= 2) {
+                        scratchPath.close()
+                        drawPath(scratchPath, color = palette.mapLandFill)
+                        drawPath(scratchPath, color = palette.mapLandStroke, style = Stroke(width = dp1 * 0.9f))
                     }
                 }
-                drawPath(p, gratColor, style = Stroke(width = 0.8f))
-            }
-            for (lon in -150..180 step 30) {
-                val p = Path()
-                var penDown = false
-                for (lat in -85..85 step 10) {
-                    val (px, py, z) = project3D(lat.toDouble(), lon.toDouble())
-                    if (z > 0.0) {
-                        if (!penDown) {
-                            p.moveTo(px, py)
-                            penDown = true
-                        } else {
-                            p.lineTo(px, py)
-                        }
-                    } else {
-                        penDown = false
-                    }
-                }
-                drawPath(p, gratColor, style = Stroke(width = 0.8f))
+
+                // Crisp optical inner Fresnel rim light (gives true 3D glass-sphere curvature without fog)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.76f to Color.Transparent,
+                            0.94f to palette.accent.copy(alpha = 0.08f),
+                            1.0f to Color.White.copy(alpha = 0.24f)
+                        ),
+                        center = Offset(cx, cy),
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = Offset(cx, cy)
+                )
             }
 
-            // 5. High-Contrast Crisp Natural Earth Landmasses & Coastlines
-            val landFill = Color(0xFF24343E)
-            val landStroke = Color(0xFF6B93A1)
-            val landPath = Path()
-            for (poly in worldPolygons) {
-                landPath.reset()
-                var visibleCount = 0
-                var started = false
-                for ((lon, lat) in poly) {
-                    val (px, py, z) = project3D(lat, lon)
-                    if (z > -0.02) {
-                        visibleCount++
-                        if (!started) {
-                            landPath.moveTo(px, py)
-                            started = true
-                        } else {
-                            landPath.lineTo(px, py)
-                        }
-                    } else {
-                        // Clamp to horizon rim when crossing back hemisphere
-                        val dx = px - cx
-                        val dy = py - cy
-                        val dist = hypot(dx, dy).coerceAtLeast(1f)
-                        val hx = cx + (dx / dist) * radius
-                        val hy = cy + (dy / dist) * radius
-                        if (!started) {
-                            landPath.moveTo(hx, hy)
-                            started = true
-                        } else {
-                            landPath.lineTo(hx, hy)
-                        }
-                    }
-                }
-                if (visibleCount >= 2) {
-                    landPath.close()
-                    drawPath(landPath, color = landFill)
-                    drawPath(landPath, color = landStroke, style = Stroke(width = 1.2f))
-                }
-            }
-
-            // 6. Elevated 3D Great-Circle Flight Arcs
-            for (arc in uniqueArcs) {
-                val samples = AviationEngine.sampleGreatCircle(arc.originLat, arc.originLon, arc.destLat, arc.destLon, 28)
-                val arcPath = Path()
+            // 4. Elevated 3D Great-Circle Flight Arcs (outside clip so they arch cleanly above the limb)
+            for ((samples, distFactor) in cachedArcs) {
+                scratchPath.reset()
                 var penDown = false
-                val distFactor = (arc.distanceKm / 12000.0).coerceIn(0.04, 0.22).toFloat()
+                val n = (samples.size - 1).coerceAtLeast(1)
                 samples.forEachIndexed { idx, (lat, lon) ->
-                    val frac = idx.toDouble() / (samples.size - 1)
+                    val frac = idx.toDouble() / n
                     val lift = 1.0f + sin(frac * PI).toFloat() * distFactor
                     val (px, py, z) = project3D(lat, lon, lift)
-                    if (z > -0.05) {
-                        if (!penDown) {
-                            arcPath.moveTo(px, py)
-                            penDown = true
-                        } else {
-                            arcPath.lineTo(px, py)
-                        }
-                    } else {
-                        penDown = false
-                    }
+                    if (z > -0.04) {
+                        if (!penDown) { scratchPath.moveTo(px, py); penDown = true }
+                        else scratchPath.lineTo(px, py)
+                    } else penDown = false
                 }
                 drawPath(
-                    path = arcPath,
-                    color = palette.accent.copy(alpha = 0.24f),
-                    style = Stroke(width = 4.0f, cap = StrokeCap.Round)
+                    path = scratchPath,
+                    color = palette.accent.copy(alpha = 0.26f),
+                    style = Stroke(width = dp1 * 3.0f, cap = StrokeCap.Round)
                 )
                 drawPath(
-                    path = arcPath,
+                    path = scratchPath,
                     color = palette.accent,
-                    style = Stroke(width = 2.0f, cap = StrokeCap.Round)
+                    style = Stroke(width = dp1 * 1.45f, cap = StrokeCap.Round)
                 )
             }
 
-            // 7. Crisp Airport Pins & Frosted IATA Pills
+            // 5. Crisp Airport Pins & Collision-Culled IATA Pills
             val pillStyle = TextStyle(
                 color = Color.White,
                 fontSize = 9.5.sp,
@@ -322,9 +343,8 @@ fun Globe3DCanvas(
                 fontWeight = FontWeight.Bold
             )
             val pinsToShow = if (visitedAirports.isNotEmpty()) {
-                visitedAirports.take(28).map { Triple(it.iata, it.lat, it.lon) }
+                visitedAirports.take(32).map { Triple(it.iata, it.lat, it.lon) }
             } else {
-                // Default major global showcase pins when logbook is empty
                 listOf(
                     Triple("TPE", 25.0777, 121.2328),
                     Triple("HND", 35.5523, 139.7797),
@@ -335,100 +355,126 @@ fun Globe3DCanvas(
                 )
             }
 
+            val placedLabels = ArrayList<Offset>()
+            val minDx = 42.dp.toPx()
+            val minDy = 20.dp.toPx()
+
             for ((iata, lat, lon) in pinsToShow) {
-                val (px, py, z) = project3D(lat, lon, 1.005f)
+                val (px, py, z) = project3D(lat, lon, 1.006f)
                 if (z > 0.08) {
-                    val alpha = (z * 1.4).toFloat().coerceIn(0.32f, 1f)
+                    val alpha = (z * 1.45).toFloat().coerceIn(0.35f, 1f)
                     val pinColor = if (visitedAirports.isNotEmpty()) palette.accentSecondary else palette.accent
-                    drawCircle(pinColor.copy(alpha = 0.24f * alpha), radius = 7.5f, center = Offset(px, py))
-                    drawCircle(pinColor.copy(alpha = alpha), radius = 3.6f, center = Offset(px, py))
-                    drawCircle(Color.White.copy(alpha = alpha * 0.9f), radius = 1.4f, center = Offset(px, py))
+                    drawCircle(pinColor.copy(alpha = 0.25f * alpha), radius = dp1 * 5.2f, center = Offset(px, py))
+                    drawCircle(pinColor.copy(alpha = alpha), radius = dp1 * 2.6f, center = Offset(px, py))
+                    drawCircle(Color.White.copy(alpha = alpha * 0.95f), radius = dp1 * 1.1f, center = Offset(px, py))
 
                     if (showLabels && interactive) {
-                        val measured = textMeasurer.measure(iata, style = pillStyle)
-                        val padH = 5f
-                        val padV = 2f
-                        val bx = px - measured.size.width / 2f - padH
-                        val by = py - measured.size.height - 9f - padV
-                        if (bx > 4f && bx + measured.size.width + padH * 2 < size.width - 4f && by > 4f) {
-                            drawRoundRect(
-                                color = Color(0xD6080C12),
-                                topLeft = Offset(bx, by),
-                                size = Size(measured.size.width + padH * 2, measured.size.height + padV * 2),
-                                cornerRadius = CornerRadius(8f, 8f)
-                            )
-                            drawText(
-                                textLayoutResult = measured,
-                                topLeft = Offset(bx + padH, by + padV)
-                            )
+                        val collides = placedLabels.any { abs(it.x - px) < minDx && abs(it.y - py) < minDy }
+                        if (!collides) {
+                            val measured = textMeasurer.measure(iata, style = pillStyle)
+                            val padH = 5.dp.toPx()
+                            val padV = 2.dp.toPx()
+                            val bx = px - measured.size.width / 2f - padH
+                            val by = py - measured.size.height - 7.dp.toPx() - padV
+                            if (bx > 4f && bx + measured.size.width + padH * 2 < size.width - 4f && by > 4f) {
+                                placedLabels.add(Offset(px, py))
+                                drawRoundRect(
+                                    color = Color(0xDC0B0E14),
+                                    topLeft = Offset(bx, by),
+                                    size = Size(measured.size.width + padH * 2, measured.size.height + padV * 2),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                )
+                                drawText(
+                                    textLayoutResult = measured,
+                                    topLeft = Offset(bx + padH, by + padV)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 8. Sharp sphere rim edge
+            // 6. Hairline sphere contour
             drawCircle(
-                color = Color.White.copy(alpha = 0.24f),
+                color = Color.White.copy(alpha = 0.22f),
                 radius = radius,
                 center = Offset(cx, cy),
-                style = Stroke(width = 1.25f)
+                style = Stroke(width = dp1 * 0.9f)
             )
+        }
+
+        if (!hudStatsText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xC00B0E14))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = hudStatsText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+            }
         }
 
         if (showControls && interactive) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(10.dp)
+                    .padding(12.dp)
                     .clip(CircleShape)
-                    .background(palette.glassBar)
-                    .border(0.85.dp, palette.glassBorder, CircleShape)
+                    .background(Color(0xC80E1117))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { autoRotate = !autoRotate }) {
                     Icon(
                         imageVector = Icons.Rounded.Autorenew,
-                        contentDescription = "Auto rotate",
-                        tint = if (autoRotate) palette.accent else palette.textSecondary,
+                        contentDescription = "Spin",
+                        tint = if (autoRotate) palette.accent else Color.White.copy(alpha = 0.65f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(onClick = { showLabels = !showLabels }) {
                     Icon(
-                        imageVector = Icons.Rounded.Label,
-                        contentDescription = "Toggle labels",
-                        tint = if (showLabels) palette.accentSecondary else palette.textSecondary,
+                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = "Labels",
+                        tint = if (showLabels) palette.accentSecondary else Color.White.copy(alpha = 0.65f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(2.2f) }) {
+                IconButton(onClick = { targetZoom = (targetZoom * 1.25f).coerceAtMost(2.4f) }) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Zoom in",
-                        tint = palette.textPrimary,
+                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(0.75f) }) {
+                IconButton(onClick = { targetZoom = (targetZoom / 1.25f).coerceAtLeast(0.75f) }) {
                     Icon(
                         imageVector = Icons.Rounded.Remove,
                         contentDescription = "Zoom out",
-                        tint = palette.textPrimary,
+                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(onClick = {
-                    rotLon = 121.5
-                    rotLat = 22.0
+                    targetLon = homeLon
+                    targetLat = homeLat
+                    targetZoom = 1.0f
                     velLon = 0.0
                     velLat = 0.0
-                    zoom = 1.0f
                 }) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Reset view",
-                        tint = palette.textPrimary,
+                        contentDescription = "Reset",
+                        tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                 }

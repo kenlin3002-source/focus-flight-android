@@ -17,6 +17,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -206,6 +207,9 @@ object GoogleAuthHelper {
     }
 
     suspend fun signInInteractive(context: Context): Result<FirebaseUser> {
+        if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+            return Result.failure(IllegalStateException("Firebase not configured in local offline build"))
+        }
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Activity context required for Google Sign-In"))
         val webClientId = context.getString(R.string.default_web_client_id)
@@ -239,6 +243,7 @@ object GoogleAuthHelper {
     }
 
     suspend fun trySilentRestore(context: Context): FirebaseUser? {
+        if (FirebaseApp.getApps(context.applicationContext).isEmpty()) return null
         Firebase.auth.currentUser?.let { return it }
         val activity = context.findActivity() ?: return null
         val webClientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
@@ -282,7 +287,9 @@ object GoogleAuthHelper {
     suspend fun signOut(context: Context) {
         withContext(NonCancellable) {
             runCatching {
-                Firebase.auth.signOut()
+                if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+                    Firebase.auth.signOut()
+                }
                 CredentialManager.create(context.applicationContext)
                     .clearCredentialState(ClearCredentialStateRequest())
             }.onFailure { e ->
@@ -298,20 +305,27 @@ object GoogleAuthHelper {
  */
 class CloudSyncRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val db: FirebaseFirestore =
-        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    val isFirebaseAvailable: Boolean
+        get() = FirebaseApp.getApps(appContext).isNotEmpty()
+    private val db: FirebaseFirestore? by lazy {
+        if (!isFirebaseAvailable) null
+        else runCatching {
+            FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+        }.getOrNull()
+    }
 
-    private fun userDocRef(uid: String) = db.collection("users").document(uid)
-    private fun flightsColRef(uid: String) = userDocRef(uid).collection("flights")
+    private fun userDocRef(uid: String) = db?.collection("users")?.document(uid)
+    private fun flightsColRef(uid: String) = userDocRef(uid)?.collection("flights")
 
     fun observeCloudFlights(uid: String): Flow<List<FlightLogRecord>> = callbackFlow {
-        if (uid.isBlank()) {
+        val col = flightsColRef(uid)
+        if (uid.isBlank() || col == null) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
         val path = "users/$uid/flights"
-        val registration = flightsColRef(uid)
+        val registration = col
             .orderBy("completedAtIso", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
@@ -329,9 +343,9 @@ class CloudSyncRepository(context: Context) {
 
     suspend fun upsertUserAccount(uid: String, account: PilotAccount): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val docRef = userDocRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val path = "users/$uid"
         return try {
-            val docRef = userDocRef(uid)
             val snap = docRef.get().await()
             val safeTags = account.tags.take(30).map { t ->
                 mapOf("id" to t.id, "name" to t.name, "color" to t.color, "icon" to t.icon)
@@ -393,9 +407,10 @@ class CloudSyncRepository(context: Context) {
 
     suspend fun fetchUserAccount(uid: String): Result<PilotAccount?> {
         if (uid.isBlank()) return Result.success(null)
+        val docRef = userDocRef(uid) ?: return Result.success(null)
         val path = "users/$uid"
         return try {
-            val snap = userDocRef(uid).get().await()
+            val snap = docRef.get().await()
             if (!snap.exists()) return Result.success(null)
             val parsed = snap.toObject(FirestoreUserAccount::class.java, ServerTimestampBehavior.ESTIMATE)
             Result.success(parsed?.toPilotAccount())
@@ -409,10 +424,11 @@ class CloudSyncRepository(context: Context) {
 
     suspend fun upsertFlightLog(uid: String, record: FlightLogRecord): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val safeDocId = sanitizeFlightId(record.id)
         val path = "users/$uid/flights/$safeDocId"
         return try {
-            val docRef = flightsColRef(uid).document(safeDocId)
+            val docRef = col.document(safeDocId)
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val rawMap = mapOf<String, Any?>(
@@ -477,10 +493,11 @@ class CloudSyncRepository(context: Context) {
 
     suspend fun deleteFlightLog(uid: String, flightId: String): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val safeDocId = sanitizeFlightId(flightId)
         val path = "users/$uid/flights/$safeDocId"
         return try {
-            flightsColRef(uid).document(safeDocId).delete().await()
+            col.document(safeDocId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -496,10 +513,11 @@ class CloudSyncRepository(context: Context) {
         localFlights: List<FlightLogRecord>
     ): Result<Pair<PilotAccount, List<FlightLogRecord>>> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val flightsPath = "users/$uid/flights"
         return try {
             // 1. Fetch cloud flights & merge with local
-            val snap = flightsColRef(uid).get().await()
+            val snap = col.get().await()
             val cloudFlights = snap.documents.mapNotNull { doc ->
                 doc.toObject(FirestoreFlightLog::class.java, ServerTimestampBehavior.ESTIMATE)?.toRecord()
             }

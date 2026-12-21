@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,9 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,20 +35,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.AirwayCorridor
-import com.example.data.AviationEngine
-import com.example.data.FlightLogRecord
-import com.example.data.Telemetry
-import com.example.ui.theme.FocusColors
+import com.example.data.*
+import com.example.ui.theme.LocalLiquidPalette
 import com.example.ui.theme.MonoFont
 import kotlin.math.*
 
 /**
- * Interactive dark aviation radar map rendered in Jetpack Compose Canvas.
- * Supports:
- * - Dispatch preview (all candidate corridors + selected active corridor + VOR waypoints)
- * - In-flight live telemetry tracking (flown trail, remaining route, glowing aircraft heading icon)
- * - Logbook route network (all flown great-circle arcs + visited hubs)
+ * Theme-integrated dark aviation radar map (supports Dispatch preview, In-Flight HUD + Auto-Follow +
+ * Diversion vector, Logbook route network, and Visited Airports dot map).
  */
 @Composable
 fun RadarMapCanvas(
@@ -59,33 +52,78 @@ fun RadarMapCanvas(
     activeCorridorId: String? = null,
     telemetry: Telemetry? = null,
     logbookRoutes: List<FlightLogRecord> = emptyList(),
+    visitedAirports: List<VisitedAirportStat> = emptyList(),
+    focusedAirportIata: String? = null,
+    diversionTarget: Airport? = null,
+    autoFollow: Boolean = false,
+    onToggleAutoFollow: (() -> Unit)? = null,
     showControls: Boolean = true,
-    accentColor: Color = FocusColors.Sky
+    accentColor: Color? = null
 ) {
+    val palette = LocalLiquidPalette.current
+    val accent = accentColor ?: palette.accent
     val textMeasurer = rememberTextMeasurer()
 
-    // Compute default bounding box from active corridor or logbook routes
-    val defaultCenter = remember(corridors, activeCorridorId, logbookRoutes) {
-        computeBounds(corridors.firstOrNull { it.id == activeCorridorId } ?: corridors.firstOrNull(), logbookRoutes)
+    val activeCorridor = remember(corridors, activeCorridorId) {
+        corridors.firstOrNull { it.id == activeCorridorId } ?: corridors.firstOrNull()
+    }
+
+    val defaultCenter = remember(corridors, activeCorridorId, logbookRoutes, visitedAirports) {
+        computeBounds(activeCorridor, logbookRoutes, visitedAirports)
     }
 
     var zoom by remember(defaultCenter) { mutableFloatStateOf(defaultCenter.zoom) }
     var centerLon by remember(defaultCenter) { mutableDoubleStateOf(defaultCenter.lon) }
     var centerLat by remember(defaultCenter) { mutableDoubleStateOf(defaultCenter.lat) }
 
-    val activeCorridor = remember(corridors, activeCorridorId) {
-        corridors.firstOrNull { it.id == activeCorridorId } ?: corridors.firstOrNull()
+    // Focus selected visited airport when tapped
+    LaunchedEffect(focusedAirportIata, visitedAirports) {
+        val target = focusedAirportIata?.let { code -> visitedAirports.firstOrNull { it.iata == code } }
+        if (target != null) {
+            centerLon = target.lon
+            centerLat = target.lat
+            zoom = max(zoom, 3.2f)
+        }
     }
+
+    // Auto-follow live aircraft camera
+    LaunchedEffect(autoFollow, telemetry?.lat, telemetry?.lon) {
+        if (autoFollow && telemetry != null) {
+            centerLon = telemetry.lon
+            centerLat = telemetry.lat
+            if (zoom < 3.6f) zoom = 4.2f
+        }
+    }
+
+    // Subtle live radar ping pulse when flying
+    val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
+    val pulseRadius by infiniteTransition.animateFloat(
+        initialValue = 8f,
+        targetValue = 22f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseR"
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.50f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseA"
+    )
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.radialGradient(
-                    listOf(Color(0xFF0C182D), Color(0xFF060B15))
+                    listOf(palette.mapOceanTop, palette.mapOceanBottom)
                 )
             )
-            .border(0.8.dp, FocusColors.BorderHairline, RoundedCornerShape(18.dp))
     ) {
         Canvas(
             modifier = Modifier
@@ -100,27 +138,41 @@ fun RadarMapCanvas(
                     }
                 }
         ) {
+            val dp1 = 1.dp.toPx()
             val proj = RadarProjection(size.width, size.height, centerLon, centerLat, zoom)
 
-            // 1. Subtle lat/lon radar graticule
-            drawGraticule(proj)
+            // 1. Subtle radar graticule
+            drawGraticule(proj, palette.mapGrid, dp1)
 
-            // 2. Natural Earth coastlines
-            drawLandmasses(worldPolygons, proj)
+            // 2. Natural Earth coastlines (with -360, 0, +360 world wrap)
+            drawLandmasses(worldPolygons, proj, palette.mapLandFill, palette.mapLandStroke, dp1)
 
-            // 3. Logbook network routes (if in Logbook mode)
+            // 3. Logbook network routes
             if (logbookRoutes.isNotEmpty()) {
-                drawLogbookNetwork(logbookRoutes, proj, textMeasurer)
+                drawLogbookNetwork(logbookRoutes, proj, textMeasurer, accent, palette.semanticRed, dp1)
             }
 
-            // 4. Candidate & active airway corridors
+            // 4. Visited Airports Dot Map mode
+            if (visitedAirports.isNotEmpty() && activeCorridor == null) {
+                drawVisitedAirportDots(
+                    airports = visitedAirports,
+                    focusedIata = focusedAirportIata,
+                    proj = proj,
+                    textMeasurer = textMeasurer,
+                    accent = accent,
+                    highlight = palette.semanticAmber,
+                    dp1 = dp1
+                )
+            }
+
+            // 5. Alternate & Active airway corridors
             corridors.forEach { corr ->
                 if (corr.id != activeCorridor?.id) {
                     drawCorridorPath(
                         corr = corr,
                         proj = proj,
-                        color = FocusColors.TextMuted.copy(alpha = 0.42f),
-                        strokeWidth = 1.6f,
+                        color = Color.White.copy(alpha = 0.28f),
+                        strokeWidth = dp1 * 1.2f,
                         dashed = true
                     )
                 }
@@ -128,51 +180,77 @@ fun RadarMapCanvas(
 
             if (activeCorridor != null) {
                 if (telemetry != null) {
-                    // Split into flown solid glowing line & remaining dashed line
-                    drawSplitCorridor(activeCorridor, telemetry, proj, accentColor)
+                    drawSplitCorridor(activeCorridor, telemetry, proj, accent, dp1)
                 } else {
                     drawCorridorPath(
                         corr = activeCorridor,
                         proj = proj,
-                        color = accentColor,
-                        strokeWidth = 3.0f,
+                        color = accent,
+                        strokeWidth = dp1 * 2.2f,
                         dashed = false
                     )
                 }
-                drawWaypointsAndEndpoints(activeCorridor, proj, textMeasurer, accentColor)
+                drawWaypointsAndEndpoints(activeCorridor, proj, textMeasurer, accent, palette.accentSecondary, dp1)
             }
 
-            // 5. Live Aircraft marker
+            // 6. Emergency diversion vector preview (crimson dashed arc)
+            if (telemetry != null && diversionTarget != null) {
+                val divPts = AviationEngine.sampleGreatCircle(
+                    telemetry.lat, telemetry.lon,
+                    diversionTarget.lat, diversionTarget.lon,
+                    28
+                )
+                val p = Path()
+                var prev: Offset? = null
+                divPts.forEach { (lat, lon) ->
+                    val cur = proj.project(lat, lon)
+                    if (prev == null || abs(cur.x - prev!!.x) > size.width * 0.45f) p.moveTo(cur.x, cur.y)
+                    else p.lineTo(cur.x, cur.y)
+                    prev = cur
+                }
+                drawPath(
+                    path = p,
+                    color = palette.semanticRed,
+                    style = Stroke(
+                        width = dp1 * 2.0f,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dp1 * 6f, dp1 * 4f))
+                    )
+                )
+                val dstPt = proj.project(diversionTarget.lat, diversionTarget.lon)
+                drawCircle(palette.semanticRed.copy(alpha = 0.28f), radius = dp1 * 8f, center = dstPt)
+                drawCircle(palette.semanticRed, radius = dp1 * 3.8f, center = dstPt)
+            }
+
+            // 7. Live Aircraft marker with pulsing radar ring
             if (telemetry != null) {
                 val pt = proj.project(telemetry.lat, telemetry.lon)
                 drawCircle(
-                    color = accentColor.copy(alpha = 0.25f),
-                    radius = 18f,
-                    center = pt
+                    color = accent.copy(alpha = pulseAlpha),
+                    radius = dp1 * pulseRadius,
+                    center = pt,
+                    style = Stroke(width = dp1 * 1.4f)
                 )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.50f),
-                    radius = 9f,
-                    center = pt
-                )
+                drawCircle(color = accent.copy(alpha = 0.30f), radius = dp1 * 9f, center = pt)
                 rotate(degrees = telemetry.headingDeg.toFloat(), pivot = pt) {
+                    val s = dp1 * 0.85f
                     val plane = Path().apply {
-                        moveTo(pt.x, pt.y - 10f)
-                        lineTo(pt.x + 2.5f, pt.y - 2f)
-                        lineTo(pt.x + 9f, pt.y + 2f)
-                        lineTo(pt.x + 9f, pt.y + 4.5f)
-                        lineTo(pt.x + 2.5f, pt.y + 2.5f)
-                        lineTo(pt.x + 2f, pt.y + 7.5f)
-                        lineTo(pt.x + 4.5f, pt.y + 9.5f)
-                        lineTo(pt.x + 4.5f, pt.y + 11f)
-                        lineTo(pt.x, pt.y + 9.5f)
-                        lineTo(pt.x - 4.5f, pt.y + 11f)
-                        lineTo(pt.x - 4.5f, pt.y + 9.5f)
-                        lineTo(pt.x - 2f, pt.y + 7.5f)
-                        lineTo(pt.x - 2.5f, pt.y + 2.5f)
-                        lineTo(pt.x - 9f, pt.y + 4.5f)
-                        lineTo(pt.x - 9f, pt.y + 2f)
-                        lineTo(pt.x - 2.5f, pt.y - 2f)
+                        moveTo(pt.x, pt.y - 10f * s)
+                        lineTo(pt.x + 2.4f * s, pt.y - 2f * s)
+                        lineTo(pt.x + 9f * s, pt.y + 2f * s)
+                        lineTo(pt.x + 9f * s, pt.y + 4.4f * s)
+                        lineTo(pt.x + 2.4f * s, pt.y + 2.4f * s)
+                        lineTo(pt.x + 2f * s, pt.y + 7.4f * s)
+                        lineTo(pt.x + 4.4f * s, pt.y + 9.4f * s)
+                        lineTo(pt.x + 4.4f * s, pt.y + 11f * s)
+                        lineTo(pt.x, pt.y + 9.4f * s)
+                        lineTo(pt.x - 4.4f * s, pt.y + 11f * s)
+                        lineTo(pt.x - 4.4f * s, pt.y + 9.4f * s)
+                        lineTo(pt.x - 2f * s, pt.y + 7.4f * s)
+                        lineTo(pt.x - 2.4f * s, pt.y + 2.4f * s)
+                        lineTo(pt.x - 9f * s, pt.y + 4.4f * s)
+                        lineTo(pt.x - 9f * s, pt.y + 2f * s)
+                        lineTo(pt.x - 2.4f * s, pt.y - 2f * s)
                         close()
                     }
                     drawPath(plane, color = Color.White)
@@ -180,50 +258,67 @@ fun RadarMapCanvas(
             }
         }
 
-        // Compact frosted map controls (all 48dp touch targets)
+        // Compact frosted map controls
         if (showControls) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp),
+                    .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                MapControlButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "Zoom in",
-                    onClick = { zoom = (zoom * 1.38f).coerceAtMost(18f) }
-                )
-                MapControlButton(
-                    icon = Icons.Rounded.Remove,
-                    contentDescription = "Zoom out",
-                    onClick = { zoom = (zoom / 1.38f).coerceAtLeast(0.9f) }
-                )
-                MapControlButton(
-                    icon = Icons.Rounded.CenterFocusStrong,
-                    contentDescription = "Fit route",
-                    onClick = {
-                        centerLon = defaultCenter.lon
-                        centerLat = defaultCenter.lat
-                        zoom = defaultCenter.zoom
-                    }
-                )
+                MapControlButton(Icons.Rounded.Add, "Zoom in") { zoom = (zoom * 1.38f).coerceAtMost(18f) }
+                MapControlButton(Icons.Rounded.Remove, "Zoom out") { zoom = (zoom / 1.38f).coerceAtLeast(0.9f) }
+                MapControlButton(Icons.Rounded.CenterFocusStrong, "Fit") {
+                    centerLon = defaultCenter.lon
+                    centerLat = defaultCenter.lat
+                    zoom = defaultCenter.zoom
+                }
+                if (onToggleAutoFollow != null) {
+                    MapControlButton(
+                        icon = Icons.Rounded.NearMe,
+                        contentDescription = "Follow",
+                        active = autoFollow,
+                        activeColor = accent,
+                        onClick = onToggleAutoFollow
+                    )
+                }
             }
         }
 
-        if (activeCorridor != null) {
+        // In-flight live coordinates + next fix HUD OR dispatch corridor code pill
+        if (telemetry != null) {
+            val latStr = "%.2f°%s".format(abs(telemetry.lat), if (telemetry.lat >= 0) "N" else "S")
+            val lonStr = "%.2f°%s".format(abs(telemetry.lon), if (telemetry.lon >= 0) "E" else "W")
+            val wptPart = telemetry.currentWaypointIdent?.let { " · NEXT $it" } ?: ""
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(10.dp)
                     .clip(CircleShape)
-                    .background(Color(0xBB09101E))
-                    .border(0.6.dp, FocusColors.BorderSubtle, CircleShape)
+                    .background(Color(0xC20B0E14))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "${activeCorridor.code} · ${activeCorridor.totalKm} km",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                    color = FocusColors.Sky
+                    text = "$latStr $lonStr$wptPart",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.90f)
+                )
+            }
+        } else if (activeCorridor != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xC20B0E14))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "${activeCorridor.code} · ${activeCorridor.totalKm} km · ${activeCorridor.totalNm} nm",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
+                    color = accent
                 )
             }
         }
@@ -234,144 +329,150 @@ fun RadarMapCanvas(
 private fun MapControlButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
+    active: Boolean = false,
+    activeColor: Color = Color.White,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = Modifier.size(38.dp)) {
         Box(
             modifier = Modifier
-                .size(32.dp)
+                .size(30.dp)
                 .clip(CircleShape)
-                .background(Color(0xC80C1526))
-                .border(0.7.dp, FocusColors.BorderSubtle, CircleShape),
+                .background(if (active) activeColor.copy(alpha = 0.25f) else Color(0xC40D1017))
+                .border(0.65.dp, if (active) activeColor else Color.White.copy(alpha = 0.18f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = FocusColors.TextPrimary,
+                tint = if (active) activeColor else Color.White.copy(alpha = 0.9f),
                 modifier = Modifier.size(16.dp)
             )
         }
     }
 }
 
-private data class MapBounds(val lon: Double, val lat: Double, val zoom: Float)
-
-private fun computeBounds(corridor: AirwayCorridor?, routes: List<FlightLogRecord>): MapBounds {
-    val pts = ArrayList<Pair<Double, Double>>() // lat, lon
-    if (corridor != null) {
-        corridor.waypoints.forEach { pts.add(it.lat to it.lon) }
-    } else if (routes.isNotEmpty()) {
-        routes.forEach {
-            pts.add(it.originLat to it.originLon)
-            pts.add(it.destLat to it.destLon)
-        }
-    }
-    if (pts.isEmpty()) return MapBounds(121.5, 25.0, 2.4f)
-
-    // Circular mean for longitude to handle Pacific crossings gracefully
-    var sumSin = 0.0
-    var sumCos = 0.0
-    var minLat = 90.0
-    var maxLat = -90.0
-    for ((lat, lon) in pts) {
-        val rad = Math.toRadians(lon)
-        sumSin += sin(rad)
-        sumCos += cos(rad)
-        minLat = min(minLat, lat)
-        maxLat = max(maxLat, lat)
-    }
-    val cLon = Math.toDegrees(atan2(sumSin, sumCos))
-    val cLat = ((minLat + maxLat) / 2.0).coerceIn(-60.0, 65.0)
-
-    var maxDLon = 8.0
-    for ((_, lon) in pts) {
-        var dl = abs(lon - cLon)
-        if (dl > 180.0) dl = 360.0 - dl
-        maxDLon = max(maxDLon, dl * 2.3)
-    }
-    val spanLat = max(6.0, (maxLat - minLat) * 2.2)
-    val zoomX = (300.0 / maxDLon).toFloat()
-    val zoomY = (140.0 / spanLat).toFloat()
-    val zoom = min(zoomX, zoomY).coerceIn(1.05f, 11.0f)
-    return MapBounds(cLon, cLat, zoom)
-}
-
-private fun wrapLon(lon: Double): Double {
-    var l = lon
-    while (l > 180.0) l -= 360.0
-    while (l < -180.0) l += 360.0
-    return l
-}
+private data class MapViewport(val lon: Double, val lat: Double, val zoom: Float)
 
 private class RadarProjection(
-    private val width: Float,
-    private val height: Float,
-    private val centerLon: Double,
-    private val centerLat: Double,
-    private val zoom: Float
+    val width: Float,
+    val height: Float,
+    val centerLon: Double,
+    val centerLat: Double,
+    val zoom: Float
 ) {
     private val scale = (width / 360.0) * zoom
-    private val centerY = mercY(centerLat)
+    private val centerMercY = mercY(centerLat)
 
     fun project(lat: Double, lon: Double): Offset {
         var dLon = lon - centerLon
         while (dLon > 180.0) dLon -= 360.0
         while (dLon < -180.0) dLon += 360.0
-        val x = (width * 0.5 + dLon * scale).toFloat()
-        val y = (height * 0.5 - (mercY(lat) - centerY) * scale * (180.0 / PI)).toFloat()
-        return Offset(x, y)
+        val x = width * 0.5 + dLon * scale
+        val y = height * 0.5 - (mercY(lat) - centerMercY) * scale
+        return Offset(x.toFloat(), y.toFloat())
     }
 
-    private fun mercY(lat: Double): Double {
-        val clamped = lat.coerceIn(-80.0, 80.0)
+    fun projectRaw(lat: Double, lonWithShift: Double): Offset {
+        val x = width * 0.5 + (lonWithShift - centerLon) * scale
+        val y = height * 0.5 - (mercY(lat) - centerMercY) * scale
+        return Offset(x.toFloat(), y.toFloat())
+    }
+
+    private fun mercY(latDeg: Double): Double {
+        val clamped = latDeg.coerceIn(-80.0, 80.0)
         val rad = Math.toRadians(clamped)
-        return ln(tan(PI / 4.0 + rad / 2.0))
+        return Math.toDegrees(ln(tan(PI / 4.0 + rad / 2.0)))
     }
 }
 
-private fun DrawScope.drawGraticule(proj: RadarProjection) {
-    val gridColor = Color.White.copy(alpha = 0.045f)
+private fun computeBounds(
+    corridor: AirwayCorridor?,
+    logs: List<FlightLogRecord>,
+    visited: List<VisitedAirportStat>
+): MapViewport {
+    val lats = ArrayList<Double>()
+    val lons = ArrayList<Double>()
+    corridor?.waypoints?.forEach { lats.add(it.lat); lons.add(it.lon) }
+    if (lats.isEmpty()) {
+        logs.forEach {
+            lats.add(it.originLat); lons.add(it.originLon)
+            lats.add(it.destLat); lons.add(it.destLon)
+        }
+    }
+    if (lats.isEmpty()) {
+        visited.forEach { lats.add(it.lat); lons.add(it.lon) }
+    }
+    if (lats.isEmpty()) return MapViewport(121.5, 25.0, 2.2f)
+
+    val minLat = lats.min()
+    val maxLat = lats.max()
+    val cLat = ((minLat + maxLat) / 2.0).coerceIn(-65.0, 65.0)
+    val sinSum = lons.sumOf { sin(Math.toRadians(it)) }
+    val cosSum = lons.sumOf { cos(Math.toRadians(it)) }
+    val cLon = Math.toDegrees(atan2(sinSum, cosSum))
+
+    var maxDLon = 12.0
+    for (lon in lons) {
+        var d = abs(lon - cLon)
+        if (d > 180.0) d = 360.0 - d
+        if (d * 2.0 > maxDLon) maxDLon = d * 2.0
+    }
+    val spanLat = max(10.0, maxLat - minLat)
+    val span = max(maxDLon, spanLat * 1.45)
+    val z = (240.0 / span).toFloat().coerceIn(1.05f, 7.5f)
+    return MapViewport(cLon, cLat, z)
+}
+
+private fun wrapLon(lon: Double): Double {
+    var x = lon
+    while (x > 180.0) x -= 360.0
+    while (x < -180.0) x += 360.0
+    return x
+}
+
+private fun DrawScope.drawGraticule(proj: RadarProjection, gridColor: Color, dp1: Float) {
     for (lat in -60..60 step 30) {
-        val p1 = proj.project(lat.toDouble(), -179.0)
-        drawLine(gridColor, Offset(0f, p1.y), Offset(size.width, p1.y), strokeWidth = 1f)
+        val y = proj.project(lat.toDouble(), proj.centerLon).y
+        if (y in 0f..size.height) {
+            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = dp1 * 0.6f)
+        }
     }
     for (lon in -180..180 step 30) {
-        val p1 = proj.project(0.0, lon.toDouble())
-        if (p1.x in -20f..(size.width + 20f)) {
-            drawLine(gridColor, Offset(p1.x, 0f), Offset(p1.x, size.height), strokeWidth = 1f)
+        val x = proj.project(proj.centerLat, lon.toDouble()).x
+        if (x in 0f..size.width) {
+            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = dp1 * 0.6f)
         }
     }
 }
 
 private fun DrawScope.drawLandmasses(
     polys: List<List<Pair<Double, Double>>>,
-    proj: RadarProjection
+    proj: RadarProjection,
+    landFill: Color,
+    landStroke: Color,
+    dp1: Float
 ) {
-    val fill = Color(0xFF142238)
-    val stroke = Color(0xFF284266)
     val path = Path()
-    for (ring in polys) {
-        path.reset()
-        var started = false
-        var prevX = 0f
-        for ((lon, lat) in ring) {
-            val pt = proj.project(lat, lon)
-            if (!started) {
-                path.moveTo(pt.x, pt.y)
-                started = true
-            } else {
-                if (abs(pt.x - prevX) > size.width * 0.55f) {
-                    path.moveTo(pt.x, pt.y)
-                } else {
-                    path.lineTo(pt.x, pt.y)
+    val shifts = listOf(-360.0, 0.0, 360.0)
+    for (poly in polys) {
+        if (poly.size < 3) continue
+        for (shift in shifts) {
+            path.reset()
+            var anyVisible = false
+            poly.forEachIndexed { idx, (lon, lat) ->
+                val pt = proj.projectRaw(lat, lon + shift)
+                if (pt.x in -size.width..size.width * 2f && pt.y in -size.height..size.height * 2f) {
+                    anyVisible = true
                 }
+                if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
             }
-            prevX = pt.x
+            if (anyVisible) {
+                path.close()
+                drawPath(path, color = landFill)
+                drawPath(path, color = landStroke, style = Stroke(width = dp1 * 0.7f))
+            }
         }
-        path.close()
-        drawPath(path, color = fill)
-        drawPath(path, color = stroke, style = Stroke(width = 0.85f))
     }
 }
 
@@ -382,156 +483,137 @@ private fun DrawScope.drawCorridorPath(
     strokeWidth: Float,
     dashed: Boolean
 ) {
-    val wpts = corr.waypoints
-    if (wpts.size < 2) return
+    val pts = corr.waypoints
+    if (pts.size < 2) return
     val path = Path()
-    val effect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null
-
-    var prevX = 0f
-    var started = false
-    for (i in 0 until wpts.size - 1) {
-        val a = wpts[i]
-        val b = wpts[i + 1]
+    var prev: Offset? = null
+    for (i in 0 until pts.size - 1) {
+        val a = pts[i]
+        val b = pts[i + 1]
         val samples = AviationEngine.sampleGreatCircle(a.lat, a.lon, b.lat, b.lon, 14)
-        for ((lat, lon) in samples) {
-            val pt = proj.project(lat, lon)
-            if (!started || abs(pt.x - prevX) > size.width * 0.45f) {
-                path.moveTo(pt.x, pt.y)
-                started = true
-            } else {
-                path.lineTo(pt.x, pt.y)
-            }
-            prevX = pt.x
+        samples.forEach { (lat, lon) ->
+            val cur = proj.project(lat, lon)
+            if (prev == null || abs(cur.x - prev!!.x) > size.width * 0.45f) path.moveTo(cur.x, cur.y)
+            else path.lineTo(cur.x, cur.y)
+            prev = cur
         }
     }
     drawPath(
         path = path,
         color = color,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, pathEffect = effect)
+        style = Stroke(
+            width = strokeWidth,
+            cap = StrokeCap.Round,
+            pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 10f)) else null
+        )
     )
 }
 
 private fun DrawScope.drawSplitCorridor(
     corr: AirwayCorridor,
-    telemetry: Telemetry,
+    tel: Telemetry,
     proj: RadarProjection,
-    accentColor: Color
+    accent: Color,
+    dp1: Float
 ) {
-    val wpts = corr.waypoints
-    if (wpts.size < 2) return
+    val pts = corr.waypoints
+    if (pts.size < 2) return
     val flownPath = Path()
     val remPath = Path()
-    var prevFlownX = 0f
-    var startedFlown = false
-    var prevRemX = 0f
-    var startedRem = false
+    var prevFlown: Offset? = null
+    var prevRem: Offset? = null
 
-    val steps = 48
-    for (s in 0..steps) {
-        val f = s.toDouble() / steps
-        // Interpolate along corridor
-        val (lat, lon) = sampleCorridorAt(corr, f)
-        val pt = proj.project(lat, lon)
-        if (f <= telemetry.airProgress + 0.005) {
-            if (!startedFlown || abs(pt.x - prevFlownX) > size.width * 0.45f) {
-                flownPath.moveTo(pt.x, pt.y)
-                startedFlown = true
+    for (i in 0 until pts.size - 1) {
+        val a = pts[i]
+        val b = pts[i + 1]
+        val samples = AviationEngine.sampleGreatCircle(a.lat, a.lon, b.lat, b.lon, 14)
+        samples.forEachIndexed { sIdx, (lat, lon) ->
+            val frac = a.fraction + (b.fraction - a.fraction) * (sIdx.toDouble() / 14.0)
+            val cur = proj.project(lat, lon)
+            if (frac <= tel.airProgress) {
+                if (prevFlown == null || abs(cur.x - prevFlown!!.x) > size.width * 0.45f) flownPath.moveTo(cur.x, cur.y)
+                else flownPath.lineTo(cur.x, cur.y)
+                prevFlown = cur
             } else {
-                flownPath.lineTo(pt.x, pt.y)
+                if (prevRem == null || abs(cur.x - prevRem!!.x) > size.width * 0.45f) remPath.moveTo(cur.x, cur.y)
+                else remPath.lineTo(cur.x, cur.y)
+                prevRem = cur
             }
-            prevFlownX = pt.x
-        }
-        if (f >= telemetry.airProgress - 0.005) {
-            if (!startedRem || abs(pt.x - prevRemX) > size.width * 0.45f) {
-                remPath.moveTo(pt.x, pt.y)
-                startedRem = true
-            } else {
-                remPath.lineTo(pt.x, pt.y)
-            }
-            prevRemX = pt.x
         }
     }
-
     drawPath(
-        path = remPath,
-        color = FocusColors.Sky.copy(alpha = 0.40f),
-        style = Stroke(
-            width = 2.2f,
-            cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
-        )
+        remPath,
+        color = Color.White.copy(alpha = 0.34f),
+        style = Stroke(width = dp1 * 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
     )
-    drawPath(
-        path = flownPath,
-        color = accentColor.copy(alpha = 0.35f),
-        style = Stroke(width = 7f, cap = StrokeCap.Round)
-    )
-    drawPath(
-        path = flownPath,
-        color = accentColor,
-        style = Stroke(width = 3.2f, cap = StrokeCap.Round)
-    )
-}
-
-private fun sampleCorridorAt(corr: AirwayCorridor, f: Double): Pair<Double, Double> {
-    val wpts = corr.waypoints
-    val clamped = f.coerceIn(0.0, 1.0)
-    for (i in 0 until wpts.size - 1) {
-        val a = wpts[i]
-        val b = wpts[i + 1]
-        if (clamped <= b.fraction || i == wpts.size - 2) {
-            val span = max(1e-6, b.fraction - a.fraction)
-            val local = ((clamped - a.fraction) / span).coerceIn(0.0, 1.0)
-            return AviationEngine.slerpLatLon(a.lat, a.lon, b.lat, b.lon, local)
-        }
-    }
-    return wpts.last().lat to wpts.last().lon
+    drawPath(flownPath, color = accent.copy(alpha = 0.28f), style = Stroke(width = dp1 * 5.2f, cap = StrokeCap.Round))
+    drawPath(flownPath, color = accent, style = Stroke(width = dp1 * 2.2f, cap = StrokeCap.Round))
 }
 
 private fun DrawScope.drawWaypointsAndEndpoints(
     corr: AirwayCorridor,
     proj: RadarProjection,
     textMeasurer: TextMeasurer,
-    accentColor: Color
+    accent: Color,
+    secondary: Color,
+    dp1: Float
 ) {
     val labelStyle = TextStyle(
         color = Color.White,
-        fontSize = 10.sp,
+        fontSize = 9.5.sp,
         fontFamily = MonoFont,
         fontWeight = FontWeight.Bold
     )
     val wptStyle = TextStyle(
-        color = FocusColors.TextSecondary,
-        fontSize = 8.5.sp,
+        color = Color.White.copy(alpha = 0.72f),
+        fontSize = 8.sp,
         fontFamily = MonoFont
     )
+    val placed = ArrayList<Offset>()
+    val minDx = 36.dp.toPx()
+    val minDy = 18.dp.toPx()
 
     corr.waypoints.forEachIndexed { idx, w ->
         val pt = proj.project(w.lat, w.lon)
-        if (pt.x < -30f || pt.x > size.width + 30f || pt.y < -30f || pt.y > size.height + 30f) return@forEachIndexed
-        val isEnd = idx == 0 || idx == corr.waypoints.lastIndex
-        if (isEnd) {
-            val c = if (idx == 0) FocusColors.Green else accentColor
-            drawCircle(c.copy(alpha = 0.28f), radius = 11f, center = pt)
-            drawCircle(c, radius = 4.8f, center = pt)
+        val isEndpoint = idx == 0 || idx == corr.waypoints.lastIndex
+        if (isEndpoint) {
+            val dotColor = if (idx == 0) accent else secondary
+            drawCircle(dotColor.copy(alpha = 0.28f), radius = dp1 * 8f, center = pt)
+            drawCircle(dotColor, radius = dp1 * 3.8f, center = pt)
+            drawCircle(Color.White, radius = dp1 * 1.4f, center = pt)
             val measured = textMeasurer.measure(w.ident, style = labelStyle)
-            val tx = (pt.x - measured.size.width / 2f).coerceIn(4f, size.width - measured.size.width - 4f)
-            val ty = (pt.y - 20f).coerceIn(4f, size.height - measured.size.height - 4f)
-            drawText(measured, topLeft = Offset(tx, ty))
+            val lx = (pt.x - measured.size.width / 2f).coerceIn(4f, (size.width - measured.size.width - 4f).coerceAtLeast(4f))
+            val ly = (pt.y - measured.size.height - dp1 * 7f).coerceIn(4f, (size.height - measured.size.height - 4f).coerceAtLeast(4f))
+            drawText(measured, topLeft = Offset(lx, ly))
+            placed.add(pt)
         } else {
-            // Small diamond waypoint marker
-            val d = Path().apply {
-                moveTo(pt.x, pt.y - 4f)
-                lineTo(pt.x + 4f, pt.y)
-                lineTo(pt.x, pt.y + 4f)
-                lineTo(pt.x - 4f, pt.y)
-                close()
+            // VOR = hexagon, RNAV/NAT = triangle
+            val r = dp1 * 3.2f
+            val shapePath = Path()
+            if (w.type == "VOR") {
+                for (k in 0..5) {
+                    val ang = Math.toRadians(60.0 * k - 30.0)
+                    val vx = pt.x + (cos(ang) * r).toFloat()
+                    val vy = pt.y + (sin(ang) * r).toFloat()
+                    if (k == 0) shapePath.moveTo(vx, vy) else shapePath.lineTo(vx, vy)
+                }
+                shapePath.close()
+                drawPath(shapePath, color = secondary.copy(alpha = 0.9f), style = Stroke(width = dp1 * 1.1f))
+            } else {
+                shapePath.moveTo(pt.x, pt.y - r)
+                shapePath.lineTo(pt.x + r * 0.9f, pt.y + r * 0.8f)
+                shapePath.lineTo(pt.x - r * 0.9f, pt.y + r * 0.8f)
+                shapePath.close()
+                drawPath(shapePath, color = accent.copy(alpha = 0.85f))
             }
-            drawPath(d, color = FocusColors.Amber.copy(alpha = 0.85f))
-            if (corr.waypoints.size <= 7) {
-                val measured = textMeasurer.measure(w.ident, style = wptStyle)
-                if (pt.x + 6f + measured.size.width < size.width && pt.y - 6f > 0f) {
-                    drawText(measured, topLeft = Offset(pt.x + 6f, pt.y - 6f))
+            val collides = placed.any { abs(it.x - pt.x) < minDx && abs(it.y - pt.y) < minDy }
+            if (!collides) {
+                val m = textMeasurer.measure(w.ident, style = wptStyle)
+                val lx = pt.x + dp1 * 5f
+                val ly = pt.y - m.size.height / 2f
+                if (lx + m.size.width < size.width - 4f && ly > 4f && ly + m.size.height < size.height - 4f) {
+                    drawText(m, topLeft = Offset(lx, ly))
+                    placed.add(pt)
                 }
             }
         }
@@ -539,48 +621,92 @@ private fun DrawScope.drawWaypointsAndEndpoints(
 }
 
 private fun DrawScope.drawLogbookNetwork(
-    routes: List<FlightLogRecord>,
+    records: List<FlightLogRecord>,
     proj: RadarProjection,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    accent: Color,
+    divertColor: Color,
+    dp1: Float
 ) {
-    val labelStyle = TextStyle(
-        color = FocusColors.TextPrimary,
-        fontSize = 9.sp,
-        fontFamily = MonoFont,
-        fontWeight = FontWeight.SemiBold
-    )
-    val airports = LinkedHashMap<String, Pair<Double, Double>>()
-    for (r in routes) {
-        airports[r.originIata] = r.originLat to r.originLon
-        airports[r.destIata] = r.destLat to r.destLon
-        val samples = AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 22)
-        val path = Path()
-        var started = false
-        var prevX = 0f
-        for ((lat, lon) in samples) {
-            val pt = proj.project(lat, lon)
-            if (!started || abs(pt.x - prevX) > size.width * 0.45f) {
-                path.moveTo(pt.x, pt.y)
-                started = true
-            } else {
-                path.lineTo(pt.x, pt.y)
+    val freq = HashMap<String, Int>()
+    records.forEach { r ->
+        val k = if (r.originIata < r.destIata) "${r.originIata}-${r.destIata}" else "${r.destIata}-${r.originIata}"
+        freq[k] = (freq[k] ?: 0) + 1
+    }
+    val drawnAirports = HashMap<String, Offset>()
+    val seenPairs = HashSet<String>()
+
+    records.forEach { r ->
+        val k = if (r.originIata < r.destIata) "${r.originIata}-${r.destIata}" else "${r.destIata}-${r.originIata}"
+        if (seenPairs.add(k)) {
+            val samples = AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 22)
+            val path = Path()
+            var prev: Offset? = null
+            samples.forEach { (lat, lon) ->
+                val cur = proj.project(lat, lon)
+                if (prev == null || abs(cur.x - prev!!.x) > size.width * 0.45f) path.moveTo(cur.x, cur.y)
+                else path.lineTo(cur.x, cur.y)
+                prev = cur
             }
-            prevX = pt.x
+            val count = freq[k] ?: 1
+            val strokeW = dp1 * (1.2f + min(count - 1, 4) * 0.45f)
+            val col = if (r.status == "diverted") divertColor.copy(alpha = 0.72f) else accent.copy(alpha = 0.75f)
+            drawPath(path, color = col, style = Stroke(width = strokeW, cap = StrokeCap.Round))
         }
-        drawPath(
-            path = path,
-            color = FocusColors.Sky.copy(alpha = 0.65f),
-            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
-        )
+        drawnAirports[r.originIata] = proj.project(r.originLat, r.originLon)
+        drawnAirports[r.destIata] = proj.project(r.destLat, r.destLon)
     }
 
-    airports.entries.take(24).forEach { (iata, pos) ->
-        val pt = proj.project(pos.first, pos.second)
-        drawCircle(FocusColors.Amber.copy(alpha = 0.28f), radius = 8f, center = pt)
-        drawCircle(FocusColors.Amber, radius = 3.5f, center = pt)
-        val measured = textMeasurer.measure(iata, style = labelStyle)
-        val tx = (pt.x - measured.size.width / 2f).coerceIn(2f, size.width - measured.size.width - 2f)
-        val ty = (pt.y - 16f).coerceIn(2f, size.height - measured.size.height - 2f)
-        drawText(measured, topLeft = Offset(tx, ty))
+    val labelStyle = TextStyle(color = Color.White, fontSize = 8.5.sp, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold)
+    val placed = ArrayList<Offset>()
+    val minDx = 34.dp.toPx()
+    val minDy = 16.dp.toPx()
+    drawnAirports.entries.forEach { (iata, pt) ->
+        drawCircle(accent.copy(alpha = 0.30f), radius = dp1 * 5.2f, center = pt)
+        drawCircle(Color.White, radius = dp1 * 2.2f, center = pt)
+        val collides = placed.any { abs(it.x - pt.x) < minDx && abs(it.y - pt.y) < minDy }
+        if (!collides) {
+            val m = textMeasurer.measure(iata, style = labelStyle)
+            val lx = pt.x + dp1 * 4f
+            val ly = pt.y - m.size.height / 2f
+            if (lx > 4f && lx + m.size.width < size.width - 4f && ly > 4f && ly + m.size.height < size.height - 4f) {
+                drawText(m, topLeft = Offset(lx, ly))
+                placed.add(pt)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawVisitedAirportDots(
+    airports: List<VisitedAirportStat>,
+    focusedIata: String?,
+    proj: RadarProjection,
+    textMeasurer: TextMeasurer,
+    accent: Color,
+    highlight: Color,
+    dp1: Float
+) {
+    val labelStyle = TextStyle(color = Color.White, fontSize = 9.sp, fontFamily = MonoFont, fontWeight = FontWeight.Bold)
+    val placed = ArrayList<Offset>()
+    val minDx = 36.dp.toPx()
+    val minDy = 16.dp.toPx()
+    airports.forEach { ap ->
+        val pt = proj.project(ap.lat, ap.lon)
+        val isFocused = ap.iata == focusedIata
+        val col = if (isFocused) highlight else accent
+        val r = dp1 * (if (isFocused) 4.8f else 2.8f + min(ap.visits, 6) * 0.35f)
+        drawCircle(col.copy(alpha = 0.28f), radius = r * 2.1f, center = pt)
+        drawCircle(col, radius = r, center = pt)
+        drawCircle(Color.White, radius = dp1 * 1.2f, center = pt)
+        val collides = !isFocused && placed.any { abs(it.x - pt.x) < minDx && abs(it.y - pt.y) < minDy }
+        if (!collides) {
+            val m = textMeasurer.measure(ap.iata, style = labelStyle)
+            val lx = pt.x + dp1 * 5f
+            val ly = pt.y - m.size.height / 2f
+            if (lx > 4f && lx + m.size.width < size.width - 4f && ly > 4f && ly + m.size.height < size.height - 4f) {
+                drawText(m, topLeft = Offset(lx, ly))
+                placed.add(pt)
+            }
+        }
     }
 }

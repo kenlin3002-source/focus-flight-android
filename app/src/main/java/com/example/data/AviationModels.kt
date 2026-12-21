@@ -23,12 +23,29 @@ data class Airport(
         val tokens = zh.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (tokens.isEmpty()) return city.ifBlank { name }
         val first = tokens.first()
-        val countryOnlyTokens = setOf("台灣", "臺灣", "中國", "日本", "韓國", "美國", "英國", "法國", "德國", "澳洲", "加拿大", "泰國", "越南", "菲律賓", "印尼", "馬來西亞")
+        val countryOnlyTokens = setOf(
+            "台灣", "臺灣", "中國", "日本", "韓國", "美國", "英國", "法國", "德國",
+            "澳洲", "加拿大", "泰國", "越南", "菲律賓", "印尼", "馬來西亞"
+        )
         return if (tokens.size == 1 && first in countryOnlyTokens && city.isNotBlank()) {
             city
         } else {
             first
         }
+    }
+
+    fun sizeBadge(): String = when {
+        size >= 3 || hubScore >= 85 -> "HUB"
+        size == 2 -> "INTL"
+        else -> "REG"
+    }
+
+    fun tzLabel(): String {
+        val h = tzOffset.toInt()
+        val m = kotlin.math.abs(((tzOffset - h) * 60).toInt())
+        val sign = if (tzOffset >= 0) "+" else "-"
+        val absH = kotlin.math.abs(h)
+        return if (m == 0) "UTC$sign$absH" else "UTC$sign$absH:%02d".format(m)
     }
 }
 
@@ -74,7 +91,18 @@ data class Aircraft(
     val descentMin: Int,
     val climbDistKm: Int,
     val descentDistKm: Int
-)
+) {
+    fun displayCategory(lang: AppLang): String = if (lang == AppLang.EN) {
+        when (category.lowercase()) {
+            "turboprop" -> "Regional Turboprop"
+            "regional" -> "Regional Jet"
+            "narrowbody" -> "Narrowbody"
+            "widebody" -> "Widebody"
+            "super" -> "Superjumbo"
+            else -> category.replaceFirstChar { it.uppercase() }
+        }
+    } else categoryZh.ifBlank { category }
+}
 
 data class Navaid(
     val ident: String,
@@ -144,8 +172,11 @@ data class AirwayCorridor(
     val totalNm: Int,
     val greatCircleKm: Int,
     val detourPct: Double,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val atsRouteString: String = "",
+    val distDeltaMin: Int = 0
 ) {
+    val totalTimeDeltaMin: Int get() = windMin + distDeltaMin
     fun displayName(lang: AppLang): String = if (lang == AppLang.EN) nameEn else name
     fun displayDesc(lang: AppLang): String = if (lang == AppLang.EN) descEn else desc
 }
@@ -157,17 +188,19 @@ data class ItineraryLeg(
     val carriers: List<String>,
     val selectedCarrier: String,
     val selectedSchedule: ScheduleSlot? = null,
-    val selectedAircraftCode: String? = null
+    val selectedAircraftCode: String? = null,
+    val selectedCorridorId: String? = null
 )
 
 data class Itinerary(
     val stops: Int,
     val legs: List<ItineraryLeg>,
-    val layovers: List<Int>, // minutes between legs
+    val layovers: List<Int>,
     val totalBlockMin: Int,
     val totalAirMin: Int,
     val sameCarrier: Boolean,
-    val viaIatas: List<String>
+    val viaIatas: List<String>,
+    val sharedAlliance: String = ""
 )
 
 data class FeaturedDest(
@@ -178,7 +211,8 @@ data class FeaturedDest(
     val isSiblingOrigin: Boolean,
     val isConnecting: Boolean,
     val viaIata: String? = null,
-    val score: Double = 0.0
+    val score: Double = 0.0,
+    val isClosestFallback: Boolean = false
 )
 
 enum class FlightPhase(
@@ -188,12 +222,12 @@ enum class FlightPhase(
 ) {
     BOARDING("boarding", "登機準備", "Boarding"),
     TAXI_OUT("taxiOut", "離場滑行", "Taxi Out"),
-    TAKEOFF("takeoff", "起飛爬升", "Takeoff & Climb"),
-    CRUISE("cruise", "巡航平飛", "Cruise"),
-    DESCENT("descent", "進場下降", "Descent & Approach"),
-    TAXI_IN("taxiIn", "降落滑行", "Landing & Taxi In"),
-    ARRIVED("arrived", "安全抵達", "Arrived"),
-    TRANSIT("transit", "轉機候機", "Transit Layover");
+    TAKEOFF("takeoff", "起飛爬升", "Climb"),
+    CRUISE("cruise", "高空巡航", "Cruise"),
+    DESCENT("descent", "進場下降", "Descent"),
+    TAXI_IN("taxiIn", "落地滑行", "Taxi In"),
+    ARRIVED("arrived", "抵達", "Arrived"),
+    TRANSIT("transit", "轉機候機", "Transit");
 
     fun label(lang: AppLang): String = if (lang == AppLang.EN) en else zh
 }
@@ -210,8 +244,8 @@ data class PhaseTimeline(
 
 data class Telemetry(
     val phase: FlightPhase,
-    val progress: Double, // 0..1 of total block time
-    val airProgress: Double, // 0..1 of airborne path
+    val progress: Double,
+    val airProgress: Double,
     val lat: Double,
     val lon: Double,
     val altitudeFt: Int,
@@ -221,7 +255,10 @@ data class Telemetry(
     val distanceRemKm: Int,
     val elapsedSec: Int,
     val remainingSec: Int,
-    val currentWaypointIdent: String? = null
+    val currentWaypointIdent: String? = null,
+    val passedWaypointIdent: String? = null,
+    val groundSpeedKmh: Int = (groundSpeedKts * 1.852).toInt(),
+    val distToNextKm: Int = 0
 )
 
 data class FlightPlan(
@@ -251,7 +288,13 @@ data class FlightPlan(
     val focusGoal: String,
     val legIndex: Int = 0,
     val totalLegs: Int = 1,
-    val layoverAfterMin: Int = 0
+    val layoverAfterMin: Int = 0,
+    val boardingLocal: String = "",
+    val closesLocal: String = "",
+    val zone: String = "Z2",
+    val seq: String = "014",
+    val baggage: String = "2PC · 23KG",
+    val bcbpString: String = ""
 )
 
 data class DiversionCandidate(
@@ -272,12 +315,12 @@ data class FocusTag(
 
 @Serializable
 data class PilotAccount(
-    val userId: String = "local-pilot",
-    val displayName: String = "CAPT. PILOT",
+    val userId: String = "FF-LOCAL-001",
+    val displayName: String = "專注機長",
     val passengerName: String = "PILOT/FOCUS",
     val homeBase: String = "TPE",
-    val avatarIcon: String = "✈",
-    val avatarColor: String = "#0A84FF",
+    val avatarIcon: String = "target",
+    val avatarColor: String = "#F2AD84",
     val currentAirport: String = "TPE",
     val locationLocked: Boolean = false,
     val defaultSeat: String = "12A",
@@ -285,17 +328,18 @@ data class PilotAccount(
     val autoCabinAudio: Boolean = true,
     val chimeEnabled: Boolean = true,
     val language: String = "zh-Hant",
-    val themeId: String = "aurora",
+    val themeId: String = "horizon",
+    val appearanceMode: String = "system",
     val tags: List<FocusTag> = DefaultTags
 ) {
     companion object {
         val DefaultTags = listOf(
-            FocusTag("focus", "專注", "#9EE0A8", "auto_awesome"),
-            FocusTag("study", "學習", "#F3BE91", "school"),
-            FocusTag("coding", "程式", "#94D2DE", "code"),
-            FocusTag("read", "閱讀", "#E7C98A", "menu_book"),
-            FocusTag("write", "寫作", "#D9B6E5", "edit_note"),
-            FocusTag("work", "工作", "#EFB19A", "work")
+            FocusTag("focus", "專注", "#F2AD84", "target"),
+            FocusTag("study", "學習", "#77C9DC", "school"),
+            FocusTag("coding", "程式", "#94DCA6", "code"),
+            FocusTag("read", "閱讀", "#E9CFAF", "menu_book"),
+            FocusTag("write", "寫作", "#E69B88", "edit_note"),
+            FocusTag("work", "工作", "#C8B8DF", "work")
         )
     }
 }
@@ -317,7 +361,7 @@ data class FlightLogRecord(
     val airlineIata: String,
     val airlineName: String,
     val airlineZh: String = "",
-    val airlineColor: String = "#0A84FF",
+    val airlineColor: String = "#F2AD84",
     val flightNumber: String,
     val aircraftCode: String,
     val aircraftName: String,
@@ -330,13 +374,14 @@ data class FlightLogRecord(
     val focusGoal: String = "",
     val tagId: String = "focus",
     val tagLabel: String = "專注",
-    val tagColor: String = "#0A84FF",
-    val tagIcon: String = "✦",
+    val tagColor: String = "#F2AD84",
+    val tagIcon: String = "target",
     val focusScore: Int? = null,
-    val status: String = "arrived" // "arrived" or "diverted"
+    val status: String = "arrived"
 )
 
 data class PilotRank(
+    val level: Int,
     val minHours: Double,
     val nextHours: Double?,
     val titleZh: String,

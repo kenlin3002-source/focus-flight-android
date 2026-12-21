@@ -73,7 +73,13 @@ class AviationAndAnalyticsTest {
         val longHaulItins = AviationEngine.findItineraries(db, "TPE", "JFK")
         assertTrue("Expected multiple itinerary choices for TPE -> JFK, got ${longHaulItins.size}", longHaulItins.size >= 3)
         assertTrue("Expected direct option on TPE -> JFK", longHaulItins.any { it.stops == 0 })
-        assertTrue("Expected 1-stop connecting options on TPE -> JFK", longHaulItins.any { it.stops == 1 })
+        val oneStopLongHaul = longHaulItins.filter { it.stops == 1 }
+        assertTrue("Expected 1-stop connecting options on TPE -> JFK", oneStopLongHaul.isNotEmpty())
+        // Connecting legs must preserve FULL operating carriers (not stripped down to only 1 shared carrier)
+        assertTrue(
+            "Expected connecting itineraries to preserve rich carrier choices",
+            oneStopLongHaul.any { it.legs.first().carriers.size >= 2 || it.legs.last().carriers.size >= 2 }
+        )
 
         // Featured destinations at 11h (660m) include real connecting options
         val longHaulFeats = AviationEngine.featuredDestinations(db, "TPE", 660, limit = 10)
@@ -95,6 +101,7 @@ class AviationAndAnalyticsTest {
         assertTrue(corr.totalKm > 1800)
         assertEquals("TPE", corr.waypoints.first().ident)
         assertEquals("NRT", corr.waypoints.last().ident)
+        assertTrue("Expected ICAO ATS route string", corr.atsRouteString.isNotBlank())
 
         val sched = AviationEngine.getSchedulesForRoute(db, "BR", tpe, nrt, 195).first()
         val plan = AviationEngine.buildFlightPlan(
@@ -110,6 +117,8 @@ class AviationAndAnalyticsTest {
             focusGoal = "Deep engineering focus"
         )
         assertEquals("BUSINESS", plan.cabin)
+        assertTrue("Expected non-blank boardingLocal", plan.boardingLocal.isNotBlank())
+        assertTrue("Expected non-blank BCBP payload", plan.bcbpString.startsWith("M1"))
 
         // Verify all flight phases across timeline
         val tStart = AviationEngine.computeTelemetry(plan, 0)
@@ -226,7 +235,8 @@ class AviationAndAnalyticsTest {
         assertEquals(1, nrtStat.arrivals)
 
         val rank = AnalyticsEngine.computePilotRank(kpis.totalHours)
-        assertEquals("正副駕駛", rank.title(AppLang.ZH_HANT))
-        assertEquals("First Officer", rank.title(AppLang.EN))
+        assertEquals(2, rank.level)
+        assertEquals("二副", rank.title(AppLang.ZH_HANT))
+        assertEquals("Second Officer", rank.title(AppLang.EN))
     }
 }

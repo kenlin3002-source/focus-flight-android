@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.*
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
+import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.LiquidPalettes
+import com.example.ui.theme.LiquidThemeId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -37,10 +40,11 @@ class LocalPersistenceAndI18nTest {
     }
 
     @Test
-    fun `app identity resources, minimalist icon, airline vector logos, and 5 warm Liquid Glass themes exist`() {
+    fun `app identity resources, clean icons, airline vector logos, and 4 warm Dark-Light Liquid Glass themes exist`() {
         assertEquals("Focus Flight", context.getString(R.string.app_name))
         assertNotNull(context.getDrawable(R.drawable.focus_flight_icon))
         assertNotNull(context.getDrawable(R.drawable.focus_flight_adaptive_full))
+        assertNotNull(context.getDrawable(R.drawable.ic_launcher_monochrome_png))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_foreground))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_background))
 
@@ -58,17 +62,33 @@ class LocalPersistenceAndI18nTest {
             assertNotNull("Expected airline drawable $resId to load", context.getDrawable(resId))
         }
 
-        assertEquals(5, com.example.ui.theme.LiquidPalettes.all.size)
-        assertEquals(com.example.ui.theme.LiquidThemeId.AURORA, com.example.ui.theme.LiquidThemeId.fromId("aurora"))
-        assertEquals(com.example.ui.theme.LiquidThemeId.OBSIDIAN, com.example.ui.theme.LiquidThemeId.fromId("obsidian"))
-        assertEquals(com.example.ui.theme.LiquidThemeId.PRISM, com.example.ui.theme.LiquidThemeId.fromId("prism"))
-        assertEquals(com.example.ui.theme.LiquidThemeId.AMBER, com.example.ui.theme.LiquidThemeId.fromId("amber"))
-        assertEquals(com.example.ui.theme.LiquidThemeId.HORIZON, com.example.ui.theme.LiquidThemeId.fromId("horizon"))
+        // 4 cohesive warm themes in BOTH Dark and Light modes
+        val darkThemes = LiquidPalettes.all(isDark = true)
+        val lightThemes = LiquidPalettes.all(isDark = false)
+        assertEquals(4, darkThemes.size)
+        assertEquals(4, lightThemes.size)
+        assertTrue(darkThemes.all { it.isDark })
+        assertTrue(lightThemes.all { !it.isDark })
+
+        assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("horizon"))
+        assertEquals(LiquidThemeId.OBSIDIAN, LiquidThemeId.fromId("obsidian"))
+        assertEquals(LiquidThemeId.SAGE, LiquidThemeId.fromId("sage"))
+        assertEquals(LiquidThemeId.AMBER, LiquidThemeId.fromId("amber"))
+
         // Legacy theme IDs migrate gracefully
-        assertEquals(com.example.ui.theme.LiquidThemeId.PRISM, com.example.ui.theme.LiquidThemeId.fromId("twilight"))
-        assertEquals(com.example.ui.theme.LiquidThemeId.AMBER, com.example.ui.theme.LiquidThemeId.fromId("sandstone"))
-        assertEquals("暖極光綠", Strings.t(AppLang.ZH_HANT, "theme.aurora"))
-        assertEquals("晨曦海藍", Strings.t(AppLang.ZH_HANT, "theme.horizon"))
+        assertEquals(LiquidThemeId.SAGE, LiquidThemeId.fromId("aurora"))
+        assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("prism"))
+        assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("twilight"))
+        assertEquals(LiquidThemeId.AMBER, LiquidThemeId.fromId("sandstone"))
+
+        // Appearance modes parse cleanly
+        assertEquals(AppearanceMode.SYSTEM, AppearanceMode.fromId("system"))
+        assertEquals(AppearanceMode.DARK, AppearanceMode.fromId("dark"))
+        assertEquals(AppearanceMode.LIGHT, AppearanceMode.fromId("light"))
+        assertEquals(AppearanceMode.SYSTEM, AppearanceMode.fromId(null))
+
+        assertEquals("暖曦", Strings.t(AppLang.ZH_HANT, "theme.horizon"))
+        assertEquals("暖苔", Strings.t(AppLang.ZH_HANT, "theme.sage"))
         assertEquals("Enting Lin", Strings.t(AppLang.EN, "settings.aboutDev"))
     }
 
@@ -107,14 +127,16 @@ class LocalPersistenceAndI18nTest {
     }
 
     @Test
-    fun `schema v2 backup export and merge-dedupe preserve data and support web format`() {
+    fun `schema v2 backup export, merge-dedupe, and web nested account format work seamlessly`() {
         val acc = PilotAccount(
             displayName = "CAPT. ENTING",
             passengerName = "LIN/ENTING",
             homeBase = "TPE",
             currentAirport = "HND",
             locationLocked = true,
-            language = "zh-Hant"
+            language = "zh-Hant",
+            themeId = "sage",
+            appearanceMode = "light"
         )
         val r1 = FlightLogRecord(
             id = "fl_a1",
@@ -136,8 +158,45 @@ class LocalPersistenceAndI18nTest {
         assertNotNull(parsedAcc)
         assertEquals("CAPT. ENTING", parsedAcc!!.displayName)
         assertTrue(parsedAcc.locationLocked)
+        assertEquals("sage", parsedAcc.themeId)
+        assertEquals("light", parsedAcc.appearanceMode)
         assertEquals(1, parsedLogs.size)
         assertEquals("JX 820", parsedLogs.first().flightNumber)
+
+        // Web v3.2 nested schema v2 JSON compatibility
+        val webNestedJson = """
+            {
+              "schemaVersion": 2,
+              "account": {
+                "profile": {
+                  "displayName": "WEB PILOT",
+                  "passengerName": "LIN/WEB",
+                  "homeBase": "TSA"
+                },
+                "pilotState": {
+                  "currentAirport": "NRT",
+                  "locationLocked": true
+                },
+                "preferences": {
+                  "defaultSeat": "01A",
+                  "language": "en",
+                  "autoStartAudio": false,
+                  "chimeEnabled": true
+                }
+              },
+              "logbook": []
+            }
+        """.trimIndent()
+        val (webAcc, _) = BackupManager.parseBackupJson(webNestedJson)
+        assertNotNull(webAcc)
+        assertEquals("WEB PILOT", webAcc!!.displayName)
+        assertEquals("LIN/WEB", webAcc.passengerName)
+        assertEquals("TSA", webAcc.homeBase)
+        assertEquals("NRT", webAcc.currentAirport)
+        assertTrue(webAcc.locationLocked)
+        assertEquals("01A", webAcc.defaultSeat)
+        assertEquals("en", webAcc.language)
+        assertFalse(webAcc.autoCabinAudio)
 
         // Merge with duplicate + 1 new record
         val r2 = r1.copy(id = "fl_a2", completedAtIso = "2026-12-20T12:00:00Z", flightNumber = "JX 822")
@@ -148,11 +207,13 @@ class LocalPersistenceAndI18nTest {
     }
 
     @Test
-    fun `bilingual zh-Hant and en dictionaries resolve cleanly`() {
-        assertEquals("航班規劃", Strings.t(AppLang.ZH_HANT, "nav.dispatch"))
-        assertEquals("Dispatch", Strings.t(AppLang.EN, "nav.dispatch"))
-        assertEquals("目前為純離線模式", Strings.t(AppLang.ZH_HANT, "settings.offlineModeTitle"))
-        assertEquals("Offline Local Mode", Strings.t(AppLang.EN, "settings.offlineModeTitle"))
+    fun `bilingual zh-Hant and en dictionaries are crisp and free of redundant filler`() {
+        assertEquals("", Strings.t(AppLang.ZH_HANT, "brand.sub"))
+        assertEquals("", Strings.t(AppLang.EN, "brand.sub"))
+        assertEquals("航班", Strings.t(AppLang.ZH_HANT, "nav.dispatch"))
+        assertEquals("Flights", Strings.t(AppLang.EN, "nav.dispatch"))
+        assertEquals("本機離線", Strings.t(AppLang.ZH_HANT, "settings.offlineModeTitle"))
+        assertEquals("Local Offline", Strings.t(AppLang.EN, "settings.offlineModeTitle"))
         assertEquals("程式", Strings.tagDisplayName(AppLang.ZH_HANT, "coding", "Coding"))
         assertEquals("Coding", Strings.tagDisplayName(AppLang.EN, "coding", "程式"))
     }

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -11,7 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +21,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +36,10 @@ import com.example.ui.FocusFlightViewModel
 import com.example.ui.components.AirlineLogoBadge
 import com.example.ui.components.RadarMapCanvas
 import com.example.ui.theme.*
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -48,41 +55,56 @@ fun CockpitScreen(
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
 
+    val activeProgress = if (af.inTransit) af.transitProgress else tel.progress.toFloat().coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = activeProgress,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "cockpitProgress"
+    )
+
+    val liveEtaLocal = remember(tel.remainingSec, plan.dest.tzOffset) {
+        val etaInstant = Instant.now().plusSeconds(tel.remainingSec.toLong())
+        val offset = ZoneOffset.ofTotalSeconds((plan.dest.tzOffset * 3600).roundToInt())
+        DateTimeFormatter.ofPattern("HH:mm").withZone(offset).format(etaInstant)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Radar Map Hero
+        // 1. Live Radar Map Hero + Auto-Follow + Diversion Vector
         Box(modifier = Modifier.fillMaxWidth()) {
             RadarMapCanvas(
                 worldPolygons = db.worldPolygons,
                 corridors = listOf(plan.corridor),
                 activeCorridorId = plan.corridor.id,
                 telemetry = tel,
-                accentColor = palette.accent,
+                diversionTarget = af.previewDivertTarget,
+                autoFollow = af.autoFollowPlane,
+                onToggleAutoFollow = { vm.toggleAutoFollowPlane() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(248.dp)
+                    .height(242.dp)
             )
-            // Floating Flight Phase Pill
+            // Floating Phase Badge
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
                     .clip(CircleShape)
-                    .background(palette.glassBar)
-                    .border(0.85.dp, palette.glassBorder, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .background(Color(0xC60B0E14))
+                    .border(0.65.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(
                             when {
@@ -94,13 +116,19 @@ fun CockpitScreen(
                 )
                 Text(
                     text = if (af.inTransit) FlightPhase.TRANSIT.label(lang) else tel.phase.label(lang),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textPrimary
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White
                 )
             }
         }
 
-        // Primary 1:1 Timer & Route Card
+        // 2. 7-Stage Visual Flight Phase Stepper (restored from Web!)
+        FlightPhaseStepper(
+            currentPhase = if (af.inTransit) FlightPhase.TRANSIT else tel.phase,
+            lang = lang
+        )
+
+        // 3. Primary 1:1 Timer & Route Card
         IosGlassCard(elevated = true) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -112,15 +140,27 @@ fun CockpitScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    AirlineLogoBadge(plan.airline.iata, plan.airline.color, db, size = 34.dp)
+                    AirlineLogoBadge(plan.airline.iata, plan.airline.color, db, size = 36.dp)
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${plan.flightNumber} · ${plan.origin.iata} → ${plan.dest.iata}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary
+                            )
+                            if (plan.totalLegs > 1) {
+                                IosBadgePill(
+                                    text = "${plan.legIndex + 1}/${plan.totalLegs}",
+                                    color = palette.accent,
+                                    mono = true
+                                )
+                            }
+                        }
                         Text(
-                            text = "${plan.flightNumber} · ${plan.origin.iata} → ${plan.dest.iata}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont),
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = "${plan.aircraft.name} · ${plan.seat}",
+                            text = "${plan.aircraft.name} · ${plan.tailRegistration} · ${plan.seat}",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary,
                             maxLines = 1,
@@ -147,12 +187,12 @@ fun CockpitScreen(
             Text(
                 text = kicker,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (af.isHolding) palette.semanticAmber else palette.textSecondary,
+                color = if (af.isHolding) palette.semanticAmber else palette.textMuted,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Text(
                 text = AviationEngine.formatHms(if (af.inTransit) af.transitRemainingSec else tel.remainingSec),
-                style = MaterialTheme.typography.displayLarge.copy(fontSize = 46.sp),
+                style = MaterialTheme.typography.displayLarge.copy(fontSize = 48.sp),
                 color = if (af.isHolding) palette.semanticAmber else palette.textPrimary,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -160,18 +200,17 @@ fun CockpitScreen(
                     .testTag("cockpit_timer_text")
             )
 
-            // Sleek Liquid Glass Progress Bar
-            val pct = (tel.progress * 100.0).roundToInt().coerceIn(0, 100)
+            // Smooth animated Liquid Glass Progress Bar (works for both Flight & Transit layover!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(7.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(palette.tonalFill)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(tel.progress.toFloat().coerceIn(0f, 1f))
+                        .fillMaxWidth(animatedProgress)
                         .fillMaxHeight()
                         .clip(CircleShape)
                         .background(
@@ -183,7 +222,7 @@ fun CockpitScreen(
                         )
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(7.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -194,52 +233,87 @@ fun CockpitScreen(
                     color = palette.textSecondary
                 )
                 Text(
-                    text = "$pct%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    text = "${tel.distanceFlownKm}/${plan.distanceKm} km · ${"%.1f".format(activeProgress * 100f)}%",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary
+                )
+                Text(
+                    text = "${Strings.t(lang, "inflight.eta")} $liveEtaLocal",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    color = palette.accent
                 )
             }
 
+            // Interactive Focus Goal CheckBox (restored from Web!)
             if (plan.focusGoal.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Spacer(Modifier.height(12.dp))
+                LiquidTonalSurface(
+                    selected = af.goalCompleted,
+                    accentColor = palette.semanticGreen,
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    onClick = { vm.toggleGoalCompleted() },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    FocusTagIcon(
-                        tagId = plan.focusTag.id,
-                        iconKey = plan.focusTag.icon,
-                        tint = palette.accent,
-                        size = 16.dp
-                    )
-                    Text(
-                        text = plan.focusGoal,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (af.goalCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (af.goalCompleted) palette.semanticGreen else palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = plan.focusGoal,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                textDecoration = if (af.goalCompleted) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            color = if (af.goalCompleted) palette.textMuted else palette.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
 
-        // 4 Live Telemetry Gauges — Unified crisp monochrome white numerals (no clashing rainbow!)
+        // 4. Four Dual-Unit Live Telemetry Gauges (restored ft/FL, km/h+kt, deg/NE, km/nm!)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GaugeTile(Strings.t(lang, "inflight.gauge.alt"), "${tel.altitudeFt} ft", Modifier.weight(1f))
-            GaugeTile(Strings.t(lang, "inflight.gauge.spd"), "${tel.groundSpeedKts} kt", Modifier.weight(1f))
-            GaugeTile(Strings.t(lang, "inflight.gauge.hdg"), "%03d°".format(tel.headingDeg), Modifier.weight(1f))
-            GaugeTile(Strings.t(lang, "inflight.gauge.rem"), "${tel.distanceRemKm} km", Modifier.weight(1f))
+            val flSub = if (tel.altitudeFt >= 1000) "FL%03d".format(tel.altitudeFt / 100) else "GND"
+            val remNm = (tel.distanceRemKm * 0.539957).roundToInt()
+            GaugeTile(
+                label = Strings.t(lang, "inflight.gauge.alt"),
+                value = "${tel.altitudeFt} ft",
+                sub = flSub,
+                modifier = Modifier.weight(1f)
+            )
+            GaugeTile(
+                label = Strings.t(lang, "inflight.gauge.spd"),
+                value = "${tel.groundSpeedKmh}",
+                sub = "${tel.groundSpeedKts} kt",
+                modifier = Modifier.weight(1f)
+            )
+            GaugeTile(
+                label = Strings.t(lang, "inflight.gauge.hdg"),
+                value = "%03d°".format(tel.headingDeg),
+                sub = AviationEngine.compassDir(tel.headingDeg),
+                modifier = Modifier.weight(1f)
+            )
+            GaugeTile(
+                label = Strings.t(lang, "inflight.gauge.rem"),
+                value = "${tel.distanceRemKm} km",
+                sub = "$remNm nm",
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        // Cabin Ambience & Seatbelt Chime Card
+        // 5. Cabin Ambience + In-Flight Chime Control Card
         IosGlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -248,26 +322,32 @@ fun CockpitScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(Strings.t(lang, "inflight.audioTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                    Text(Strings.t(lang, "inflight.audioSub"), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Text(Strings.t(lang, "inflight.audioSub"), style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { vm.playTestChime() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = CircleShape,
-                        border = BorderStroke(0.75.dp, palette.glassBorder),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("cockpit_chime_button")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LiquidTonalSurface(
+                        selected = af.chimeEnabled,
+                        cornerRadius = 999.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        onClick = { vm.toggleInflightChime() },
+                        modifier = Modifier.testTag("cockpit_chime_button")
                     ) {
-                        Icon(
-                            Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(Strings.t(lang, "inflight.chime"), fontSize = 12.sp, color = palette.textPrimary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (af.chimeEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                                contentDescription = null,
+                                tint = if (af.chimeEnabled) palette.accent else palette.textMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = Strings.t(lang, "inflight.chime"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (af.chimeEnabled) palette.textPrimary else palette.textMuted
+                            )
+                        }
                     }
                     IosToggleSwitch(
                         checked = af.cabinAudioOn,
@@ -283,39 +363,41 @@ fun CockpitScreen(
                     valueRange = 0.05f..1f,
                     stepSize = 0.05f,
                     onValueChange = { vm.setCabinVolume(it) },
-                    leadingLabel = if (lang == AppLang.EN) "Volume" else "音量",
+                    leadingLabel = if (lang == AppLang.EN) "Vol" else "音量",
                     trailingLabel = "${(af.cabinVolume * 100).roundToInt()}%",
                     tickCount = 5
                 )
             }
         }
 
-        // Holding Pattern Pause & Emergency Diversion Controls
+        // 6. Pause & Emergency Diversion Capsule Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IosPrimaryButton(
-                text = if (af.isHolding) Strings.t(lang, "inflight.resume") else Strings.t(lang, "inflight.pause"),
-                onClick = { vm.toggleHoldingPattern() },
-                containerColor = if (af.isHolding) palette.accent else Color.White.copy(alpha = 0.14f),
-                contentColor = if (af.isHolding) palette.accentOnFill else palette.textPrimary,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("cockpit_pause_button"),
-                leading = {
-                    Icon(
-                        imageVector = if (af.isHolding) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = null,
-                        tint = if (af.isHolding) palette.accentOnFill else palette.textPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            )
+            if (af.isHolding) {
+                IosPrimaryButton(
+                    text = Strings.t(lang, "inflight.resume"),
+                    onClick = { vm.toggleHoldingPattern() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cockpit_pause_button"),
+                    leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.accentOnFill, modifier = Modifier.size(18.dp)) }
+                )
+            } else {
+                IosSecondaryButton(
+                    text = Strings.t(lang, "inflight.pause"),
+                    onClick = { vm.toggleHoldingPattern() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cockpit_pause_button"),
+                    leading = { Icon(Icons.Rounded.Pause, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
+                )
+            }
             IosPrimaryButton(
                 text = Strings.t(lang, "inflight.divert"),
                 onClick = { vm.openDiversionSheet() },
-                containerColor = palette.semanticRed.copy(alpha = 0.18f),
+                containerColor = palette.semanticRed.copy(alpha = if (palette.isDark) 0.20f else 0.14f),
                 contentColor = palette.semanticRed,
                 modifier = Modifier
                     .weight(1f)
@@ -331,19 +413,19 @@ fun CockpitScreen(
             )
         }
 
-        // Flight Deck Log
+        // 7. Flight Deck Log
         IosGlassCard {
             Text(
                 text = Strings.t(lang, "inflight.logKicker"),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.accent
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.textPrimary
             )
             Spacer(Modifier.height(8.dp))
             af.logs.take(8).forEachIndexed { idx, line ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
@@ -367,12 +449,13 @@ fun CockpitScreen(
         DiversionBottomSheet(
             af = af,
             lang = lang,
+            onPreviewCandidate = { vm.previewDiversionCandidate(it) },
             onDismiss = { vm.dismissDiversionSheet() },
             onSelectDivert = { cand, landNow -> vm.executeDiversion(cand, landNow) }
         )
     }
 
-    // Arrival & 0-100 Focus Score Certificate Dialog
+    // Arrival & Focus Score Certificate Dialog
     val pending = af.arrivalRecordPending
     if (pending != null) {
         ArrivalCertificateDialog(
@@ -387,36 +470,91 @@ fun CockpitScreen(
 }
 
 @Composable
-private fun GaugeTile(label: String, value: String, modifier: Modifier = Modifier) {
+private fun FlightPhaseStepper(currentPhase: FlightPhase, lang: AppLang) {
     val palette = LocalLiquidPalette.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(palette.glassElevated, palette.glassSurface)
-                )
-            )
-            .border(0.85.dp, palette.glassBorder, RoundedCornerShape(22.dp))
-            .padding(vertical = 13.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    val stages = listOf(
+        FlightPhase.BOARDING,
+        FlightPhase.TAXI_OUT,
+        FlightPhase.TAKEOFF,
+        FlightPhase.CRUISE,
+        FlightPhase.DESCENT,
+        FlightPhase.TAXI_IN,
+        FlightPhase.ARRIVED
+    )
+    val activeIdx = stages.indexOf(currentPhase).let { if (it < 0) 0 else it }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(palette.tonalFill)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = palette.textSecondary,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = MonoFont,
-                fontWeight = FontWeight.Bold
-            ),
-            color = palette.textPrimary,
-            maxLines = 1
-        )
+        stages.forEachIndexed { idx, ph ->
+            val passed = idx < activeIdx
+            val current = idx == activeIdx
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (current) 8.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                current -> palette.accent
+                                passed -> palette.semanticGreen
+                                else -> palette.textMuted.copy(alpha = 0.35f)
+                            }
+                        )
+                )
+                if (current) {
+                    Text(
+                        text = ph.label(lang),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GaugeTile(label: String, value: String, sub: String, modifier: Modifier = Modifier) {
+    val palette = LocalLiquidPalette.current
+    IosGlassCard(
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 6.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = palette.textMuted,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = palette.textPrimary,
+                maxLines = 1
+            )
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                color = palette.accent,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -425,41 +563,51 @@ private fun GaugeTile(label: String, value: String, modifier: Modifier = Modifie
 private fun DiversionBottomSheet(
     af: ActiveFlightState,
     lang: AppLang,
+    onPreviewCandidate: (Airport) -> Unit,
     onDismiss: () -> Unit,
     onSelectDivert: (DiversionCandidate, Boolean) -> Unit
 ) {
     val palette = LocalLiquidPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val latStr = "%.2f°%s".format(abs(af.telemetry.lat), if (af.telemetry.lat >= 0) "N" else "S")
+    val lonStr = "%.2f°%s".format(abs(af.telemetry.lon), if (af.telemetry.lon >= 0) "E" else "W")
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.sheetBg,
-        dragHandle = { IosSheetGrabber() },
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        containerColor = Color.Transparent,
+        scrimColor = Color.Black.copy(alpha = if (palette.isDark) 0.56f else 0.34f),
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(Strings.t(lang, "divert.title"), style = MaterialTheme.typography.titleLarge, color = palette.semanticRed)
-            Text(
-                text = Strings.t(lang, "divert.sub", mapOf("alt" to af.telemetry.altitudeFt)),
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary
-            )
+        IosGlassSheetSurface {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IosSheetGrabber()
+                Text(Strings.t(lang, "divert.title"), style = MaterialTheme.typography.titleLarge, color = palette.semanticRed)
+                Text(
+                    text = "${Strings.t(lang, "divert.sub", mapOf("alt" to af.telemetry.altitudeFt))} · $latStr $lonStr",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                    color = palette.textSecondary
+                )
 
-            af.diversionCandidates.forEach { cand ->
-                IosGlassCard(contentPadding = PaddingValues(13.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                af.diversionCandidates.forEach { cand ->
+                    val isPreview = af.previewDivertTarget?.iata == cand.airport.iata
+                    LiquidTonalSurface(
+                        selected = isPreview,
+                        accentColor = palette.semanticRed,
+                        cornerRadius = 20.dp,
+                        contentPadding = PaddingValues(14.dp),
+                        onClick = { onPreviewCandidate(cand.airport) },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column {
                             Text(
                                 text = "${cand.airport.iata} · ${cand.airport.displayCity(lang)}",
                                 style = MaterialTheme.typography.titleSmall,
@@ -470,47 +618,37 @@ private fun DiversionBottomSheet(
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                                 color = palette.textSecondary
                             )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onSelectDivert(cand, false) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(0.85.dp, palette.semanticAmber.copy(alpha = 0.7f))
-                        ) {
-                            Text(Strings.t(lang, "divert.reroute"), color = palette.semanticAmber, fontSize = 13.sp)
-                        }
-                        Button(
-                            onClick = { onSelectDivert(cand, true) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.semanticRed)
-                        ) {
-                            Text(Strings.t(lang, "divert.now"), color = Color(0xFF1A0807), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IosSecondaryButton(
+                                    text = Strings.t(lang, "divert.reroute"),
+                                    onClick = { onSelectDivert(cand, false) },
+                                    textColor = palette.semanticAmber,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IosPrimaryButton(
+                                    text = Strings.t(lang, "divert.now"),
+                                    onClick = { onSelectDivert(cand, true) },
+                                    containerColor = palette.semanticRed,
+                                    contentColor = Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Text(Strings.t(lang, "divert.note"), style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Text(Strings.t(lang, "divert.cancel"), color = palette.accent)
+                Text(Strings.t(lang, "divert.note"), style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(Strings.t(lang, "divert.cancel"), color = palette.accent)
+                }
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -526,6 +664,8 @@ private fun ArrivalCertificateDialog(
 ) {
     val palette = LocalLiquidPalette.current
     val isDiverted = record.status == "diverted"
+    val carrierLabel = if (lang == AppLang.EN) record.airlineName else record.airlineZh.ifBlank { record.airlineName }
+
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
@@ -533,44 +673,63 @@ private fun ArrivalCertificateDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(palette.sheetBg)
-                .border(
-                    1.dp,
-                    if (isDiverted) palette.semanticAmber.copy(alpha = 0.55f) else palette.accent.copy(alpha = 0.55f),
-                    RoundedCornerShape(26.dp)
-                )
+                .border(0.85.dp, palette.glassRimStart, RoundedCornerShape(28.dp))
                 .padding(20.dp)
         ) {
             Column {
+                IosBadgePill(
+                    text = if (isDiverted) "DIVERTED" else "ARRIVED",
+                    color = if (isDiverted) palette.semanticAmber else palette.semanticGreen,
+                    mono = true
+                )
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isDiverted) {
-                        Strings.t(lang, "arrival.titleDivert", mapOf("city" to record.destCity, "iata" to record.destIata))
+                        Strings.t(lang, "arrival.titleDivert", mapOf("city" to record.destCity))
                     } else {
                         Strings.t(lang, "arrival.title", mapOf("city" to record.destCity))
                     },
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     color = palette.textPrimary
                 )
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (isDiverted) {
-                        Strings.t(lang, "arrival.subDivert", mapOf("fn" to record.flightNumber))
+                        Strings.t(lang, "arrival.subDivert", mapOf("fn" to record.flightNumber, "iata" to record.destIata))
                     } else {
-                        Strings.t(lang, "arrival.sub", mapOf("fn" to record.flightNumber, "carrier" to record.airlineName))
+                        Strings.t(lang, "arrival.sub", mapOf("fn" to record.flightNumber, "carrier" to carrierLabel))
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary
                 )
 
-                Spacer(Modifier.height(14.dp))
+                // Route hero strip
+                Spacer(Modifier.height(12.dp))
+                LiquidTonalSurface(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(record.originIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont), color = palette.textPrimary)
+                        PlaneVectorIcon(tint = palette.accent, size = 18.dp, rotationDeg = 90f)
+                        Text(record.destIata, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont), color = palette.textPrimary)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CertStat(Strings.t(lang, "arrival.mDur"), AviationEngine.formatDurationCompact(record.blockDurationMin), Modifier.weight(1f))
-                    CertStat(Strings.t(lang, "arrival.mDist"), "${record.distanceKm} km", Modifier.weight(1f))
+                    CertStat(Strings.t(lang, "arrival.mDist"), "${record.distanceKm} km (${record.distanceNm} nm)", Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CertStat(Strings.t(lang, "arrival.mAc"), "${record.aircraftCode} · ${record.seat}", Modifier.weight(1f))
+                    CertStat(Strings.t(lang, "arrival.mAc"), "${record.aircraftName.substringAfter(' ')} · ${record.seat}", Modifier.weight(1f))
                     CertStat(Strings.t(lang, "arrival.mMode"), AviationEngine.formatHms(record.actualWallSec), Modifier.weight(1f))
                 }
 
@@ -583,8 +742,7 @@ private fun ArrivalCertificateDialog(
                     Text(Strings.t(lang, "arrival.scoreLabel"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                     IosBadgePill(
                         text = "$score · ${AnalyticsEngine.scoreTierLabel(score, lang)}",
-                        color = palette.textPrimary,
-                        background = palette.accentSoft,
+                        color = palette.accent,
                         mono = true
                     )
                 }
@@ -599,29 +757,48 @@ private fun ArrivalCertificateDialog(
                     tickCount = 5,
                     modifier = Modifier.testTag("arrival_score_slider")
                 )
+                Spacer(Modifier.height(8.dp))
+                // 4 Quick Score Chips (60 / 80 / 90 / 100 — restored from Web!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(60, 80, 90, 100).forEach { preset ->
+                        LiquidTonalSurface(
+                            selected = score == preset,
+                            cornerRadius = 999.dp,
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            onClick = { onScoreChange(preset) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "$preset",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (score == preset) palette.accent else palette.textSecondary,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = Strings.t(lang, "arrival.locNote", mapOf("iata" to record.destIata, "city" to record.destCity)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.accent
+                    color = palette.textMuted
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    IosSecondaryButton(
+                        text = Strings.t(lang, "arrival.viewLog"),
                         onClick = onViewLogbook,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("arrival_view_log_btn"),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(0.85.dp, palette.glassBorder)
-                    ) {
-                        Text(Strings.t(lang, "arrival.viewLog"), color = palette.textPrimary, fontSize = 13.sp)
-                    }
+                            .testTag("arrival_view_log_btn")
+                    )
                     IosPrimaryButton(
                         text = Strings.t(lang, "arrival.newFlight"),
                         onClick = onNewFlight,
@@ -638,15 +815,15 @@ private fun ArrivalCertificateDialog(
 @Composable
 private fun CertStat(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalLiquidPalette.current
-    Column(
+    LiquidTonalSurface(
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(10.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(0.65.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-            .padding(10.dp)
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = palette.textMuted)
-        Spacer(Modifier.height(2.dp))
-        Text(value, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
+        Column {
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = palette.textMuted)
+            Spacer(Modifier.height(2.dp))
+            Text(value, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

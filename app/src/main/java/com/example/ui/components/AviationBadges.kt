@@ -2,14 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,16 +17,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.Aircraft
 import com.example.data.Airline
 import com.example.data.AviationDatabase
 import com.example.data.AviationEngine
+import com.example.i18n.AppLang
 import com.example.ui.theme.LocalLiquidPalette
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.parseHexColor
@@ -46,9 +46,9 @@ private fun vectorAirlineLogoRes(iata: String): Int? = when (iata.uppercase()) {
 }
 
 /**
- * Displays all real airline logos: native vector drawables converted from original SVGs
- * (BR, CI, CX, JL, JX, KE, SQ, UA), bundled high-res PNGs (AE, B7, IT, MF),
- * and a refined frosted glass livery crest for global carriers without local files.
+ * Displays real airline logos: bundled SVG-vectors (BR/CI/CX/JL/JX/KE/SQ/UA),
+ * bundled PNGs (AE/B7/IT/MF), graceful Google Flights CDN fallback when online,
+ * and instant offline monogram crest fallback.
  */
 @Composable
 fun AirlineLogoBadge(
@@ -64,21 +64,16 @@ fun AirlineLogoBadge(
     val assetPngPath = remember(db, airlineIata) {
         if (vectorRes != null) null else db?.let { AviationEngine.airlineLogoAssetPath(it, airlineIata) }
     }
-    val hasGraphic = vectorRes != null || assetPngPath != null
-    val shape = RoundedCornerShape((size.value * 0.30f).dp)
+    val shape = RoundedCornerShape((size.value * 0.28f).dp)
+    val warmIvory = Color(0xF5FAF8F5)
 
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(
-                if (hasGraphic) Color(0xF5FFFFFF)
-                else accent.copy(alpha = 0.20f)
-            )
-            .border(
-                width = 0.85.dp,
-                color = if (hasGraphic) Color.White.copy(alpha = 0.45f) else accent.copy(alpha = 0.48f),
-                shape = shape
+                if (vectorRes != null || assetPngPath != null) warmIvory
+                else accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f)
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -94,34 +89,66 @@ fun AirlineLogoBadge(
                 )
             }
             assetPngPath != null -> {
-                AsyncImage(
+                SubcomposeAsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(assetPngPath)
                         .crossfade(true)
                         .build(),
                     contentDescription = "$airlineIata logo",
                     contentScale = ContentScale.Fit,
+                    error = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding((size.value * 0.12f).dp)
                 )
             }
             else -> {
-                Text(
-                    text = airlineIata.take(3).uppercase(),
-                    fontFamily = MonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (size.value * 0.34f).sp,
-                    color = Color.White,
-                    maxLines = 1
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(AviationEngine.airlineLogoCdnUrl(airlineIata))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "$airlineIata logo",
+                    contentScale = ContentScale.Fit,
+                    loading = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
+                    error = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
+                    success = { state ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(warmIvory)
+                                .padding((size.value * 0.14f).dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = state.painter,
+                                contentDescription = "$airlineIata logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
     }
 }
 
+@Composable
+private fun MonogramFallback(iata: String, size: Dp, accent: Color, isDark: Boolean) {
+    Text(
+        text = iata.take(3).uppercase(),
+        fontFamily = MonoFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = (size.value * 0.34f).sp,
+        color = if (isDark) Color.White else accent,
+        maxLines = 1
+    )
+}
+
 /**
- * Aircraft side-profile showcase card using bundled transparent PNG profiles + serene Liquid Glass finish.
+ * Refined borderless Liquid Glass aircraft hangar showcase card.
  */
 @Composable
 fun AircraftProfileCard(
@@ -129,6 +156,7 @@ fun AircraftProfileCard(
     airline: Airline?,
     tailReg: String,
     db: AviationDatabase?,
+    lang: AppLang = AppLang.ZH_HANT,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
@@ -139,46 +167,63 @@ fun AircraftProfileCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(128.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(146.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.08f),
-                        Color.Black.copy(alpha = 0.18f)
-                    )
+                    if (palette.isDark) listOf(Color.White.copy(alpha = 0.07f), Color.Black.copy(alpha = 0.20f))
+                    else listOf(Color.Black.copy(alpha = 0.03f), Color.Black.copy(alpha = 0.06f))
                 )
             )
-            .border(0.85.dp, palette.glassBorder, RoundedCornerShape(18.dp))
-            .padding(12.dp)
+            .padding(14.dp)
     ) {
+        // Top row: carrier chip + tail registration
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = aircraft.code,
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.accent
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (airline != null) {
+                    AirlineLogoBadge(airline.iata, airline.color, db, size = 22.dp)
+                    Text(
+                        text = airline.displayName(lang),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = aircraft.code,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.09f))
-                    .border(0.6.dp, palette.glassBorder, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .background(palette.tonalFill)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = tailReg,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary
                 )
             }
         }
 
+        // Center aircraft transparent side profile PNG
         if (assetPath != null) {
-            AsyncImage(
+            SubcomposeAsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(assetPath)
                     .crossfade(true)
@@ -187,9 +232,9 @@ fun AircraftProfileCard(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .fillMaxWidth(0.88f)
-                    .height(74.dp)
-                    .padding(top = 14.dp)
+                    .fillMaxWidth(0.86f)
+                    .height(68.dp)
+                    .padding(top = 4.dp)
             )
         } else {
             Text(
@@ -200,11 +245,35 @@ fun AircraftProfileCard(
             )
         }
 
-        Text(
-            text = "${aircraft.engines} · ${aircraft.seats} seats",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textSecondary,
-            modifier = Modifier.align(Alignment.BottomStart)
-        )
+        // Bottom bar: model name + category/engines
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = aircraft.name,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${aircraft.displayCategory(lang)} · ${aircraft.engines}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = aircraft.code,
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent
+            )
+        }
     }
 }

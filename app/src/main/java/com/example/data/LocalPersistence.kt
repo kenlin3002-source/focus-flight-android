@@ -30,10 +30,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 
-// =========================================================================
-// Room Local Database (Flight Logbook — Immediate Offline-First Durability)
-// =========================================================================
-
 @Entity(tableName = "flight_logs")
 data class FlightLogEntity(
     @PrimaryKey val id: String,
@@ -180,10 +176,6 @@ abstract class FocusFlightDatabase : RoomDatabase() {
     }
 }
 
-// =========================================================================
-// DataStore Profile & Preferences Store (Schema v2)
-// =========================================================================
-
 private val Context.pilotDataStore: DataStore<Preferences> by preferencesDataStore(name = "focus_flight_profile_v2")
 
 class ProfilePreferencesStore(private val context: Context) {
@@ -224,10 +216,6 @@ class ProfilePreferencesStore(private val context: Context) {
     }
 }
 
-// =========================================================================
-// Schema v2 JSON Backup Manager (Interoperable with Web Focus Flight v3.2)
-// =========================================================================
-
 @Serializable
 data class FocusFlightBackupV2(
     val app: String = "FocusFlight",
@@ -243,6 +231,10 @@ data class BackupImportResult(
     val accountUpdated: Boolean
 )
 
+/**
+ * Full bidirectional compatibility with both Web Schema v2 (nested profile/pilotState/preferences)
+ * and native Android flat PilotAccount exports.
+ */
 object BackupManager {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -267,13 +259,14 @@ object BackupManager {
             return null to el.mapNotNull { parseLooseRecord(it as? JsonObject) }
         }
         val obj = el.jsonObject
-        // Try clean Schema v2 decode first
-        val strict = runCatching { json.decodeFromString<FocusFlightBackupV2>(raw) }.getOrNull()
-        if (strict != null && strict.logbook.isNotEmpty()) {
-            return strict.account to strict.logbook
-        }
-        // Flexible compatibility with web backup structure
         val accObj = obj["account"] as? JsonObject
+        val isNestedWeb = accObj != null && (accObj["profile"] is JsonObject || accObj["pilotState"] is JsonObject)
+        if (!isNestedWeb) {
+            val strict = runCatching { json.decodeFromString<FocusFlightBackupV2>(raw) }.getOrNull()
+            if (strict != null && (strict.logbook.isNotEmpty() || accObj != null)) {
+                return strict.account to strict.logbook
+            }
+        }
         val parsedAccount = accObj?.let { parseLooseAccount(it) }
         val logArr = obj["logbook"]?.jsonArray ?: JsonArray(emptyList())
         val parsedLogs = logArr.mapNotNull { parseLooseRecord(it as? JsonObject) }
@@ -306,40 +299,70 @@ object BackupManager {
     }
 
     private fun parseLooseAccount(o: JsonObject): PilotAccount {
+        val prof = o["profile"] as? JsonObject
+        val pilotState = o["pilotState"] as? JsonObject
         val prefs = o["preferences"] as? JsonObject
         val loc = o["location"] as? JsonObject
         val tagsArr = o["tags"] as? JsonArray
+
         val tags = tagsArr?.mapNotNull { tEl ->
             val t = tEl as? JsonObject ?: return@mapNotNull null
             val id = t["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val name = t["name"]?.jsonPrimitive?.content ?: id
-            val color = t["color"]?.jsonPrimitive?.content ?: "#0A84FF"
-            val icon = t["icon"]?.jsonPrimitive?.content ?: "✦"
+            val color = t["color"]?.jsonPrimitive?.content ?: "#F2AD84"
+            val icon = t["icon"]?.jsonPrimitive?.content ?: "target"
             FocusTag(id, name, color, icon)
         }?.takeIf { it.isNotEmpty() } ?: PilotAccount.DefaultTags
 
+        val displayName = o["displayName"]?.jsonPrimitive?.content
+            ?: prof?.get("displayName")?.jsonPrimitive?.content
+            ?: "專注機長"
+        val passengerName = o["passengerName"]?.jsonPrimitive?.content
+            ?: prof?.get("passengerName")?.jsonPrimitive?.content
+            ?: "PILOT/FOCUS"
+        val homeBase = (o["homeBase"]?.jsonPrimitive?.content
+            ?: prof?.get("homeBase")?.jsonPrimitive?.content
+            ?: "TPE").uppercase().take(3)
+        val currentAirport = (o["currentAirport"]?.jsonPrimitive?.content
+            ?: pilotState?.get("currentAirport")?.jsonPrimitive?.content
+            ?: loc?.get("iata")?.jsonPrimitive?.content
+            ?: homeBase).uppercase().take(3)
+        val locationLocked = o["locationLocked"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+            ?: pilotState?.get("locationLocked")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+            ?: pilotState?.get("locked")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+            ?: loc?.get("locked")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+            ?: false
+
         return PilotAccount(
-            displayName = o["displayName"]?.jsonPrimitive?.content ?: "CAPT. PILOT",
-            passengerName = o["passengerName"]?.jsonPrimitive?.content ?: "PILOT/FOCUS",
-            homeBase = (o["homeBase"]?.jsonPrimitive?.content ?: "TPE").uppercase().take(3),
-            avatarIcon = o["avatarIcon"]?.jsonPrimitive?.content ?: "✈",
-            avatarColor = o["avatarColor"]?.jsonPrimitive?.content ?: "#0A84FF",
-            currentAirport = (o["currentAirport"]?.jsonPrimitive?.content
-                ?: loc?.get("iata")?.jsonPrimitive?.content ?: "TPE").uppercase().take(3),
-            locationLocked = o["locationLocked"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
-                ?: (loc?.get("locked")?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false),
+            userId = o["userId"]?.jsonPrimitive?.content ?: "FF-LOCAL-001",
+            displayName = displayName,
+            passengerName = passengerName,
+            homeBase = homeBase,
+            avatarIcon = o["avatarIcon"]?.jsonPrimitive?.content
+                ?: prof?.get("avatarIcon")?.jsonPrimitive?.content ?: "target",
+            avatarColor = o["avatarColor"]?.jsonPrimitive?.content
+                ?: prof?.get("avatarColor")?.jsonPrimitive?.content ?: "#F2AD84",
+            currentAirport = currentAirport,
+            locationLocked = locationLocked,
             defaultSeat = o["defaultSeat"]?.jsonPrimitive?.content
                 ?: prefs?.get("defaultSeat")?.jsonPrimitive?.content ?: "12A",
             defaultCabin = o["defaultCabin"]?.jsonPrimitive?.content
                 ?: prefs?.get("defaultCabin")?.jsonPrimitive?.content ?: "ECONOMY",
             autoCabinAudio = o["autoCabinAudio"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
-                ?: (prefs?.get("autoCabinAudio")?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true),
+                ?: prefs?.get("autoCabinAudio")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                ?: prefs?.get("autoStartAudio")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                ?: prefs?.get("autoAudio")?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                ?: true,
             chimeEnabled = o["chimeEnabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
                 ?: (prefs?.get("chimeEnabled")?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true),
             language = (o["language"]?.jsonPrimitive?.content
                 ?: prefs?.get("language")?.jsonPrimitive?.content ?: "zh-Hant").let {
                 if (it == "en") "en" else "zh-Hant"
             },
+            themeId = o["themeId"]?.jsonPrimitive?.content
+                ?: prefs?.get("themeId")?.jsonPrimitive?.content ?: "horizon",
+            appearanceMode = o["appearanceMode"]?.jsonPrimitive?.content
+                ?: prefs?.get("appearanceMode")?.jsonPrimitive?.content ?: "system",
             tags = tags
         )
     }
@@ -376,7 +399,7 @@ object BackupManager {
             airlineIata = (o["airlineIata"]?.jsonPrimitive?.content ?: alObj?.get("iata")?.jsonPrimitive?.content ?: "BR").take(4),
             airlineName = o["airlineName"]?.jsonPrimitive?.content ?: alObj?.get("name")?.jsonPrimitive?.content ?: "Carrier",
             airlineZh = o["airlineZh"]?.jsonPrimitive?.content ?: alObj?.get("zh")?.jsonPrimitive?.content ?: "",
-            airlineColor = o["airlineColor"]?.jsonPrimitive?.content ?: alObj?.get("color")?.jsonPrimitive?.content ?: "#0A84FF",
+            airlineColor = o["airlineColor"]?.jsonPrimitive?.content ?: alObj?.get("color")?.jsonPrimitive?.content ?: "#F2AD84",
             flightNumber = o["flightNumber"]?.jsonPrimitive?.content ?: "FF 101",
             aircraftCode = o["aircraftCode"]?.jsonPrimitive?.content ?: acObj?.get("code")?.jsonPrimitive?.content ?: "A320",
             aircraftName = o["aircraftName"]?.jsonPrimitive?.content ?: acObj?.get("name")?.jsonPrimitive?.content ?: "Airbus A320neo",
@@ -389,8 +412,8 @@ object BackupManager {
             focusGoal = (o["focusGoal"]?.jsonPrimitive?.content ?: "").take(200),
             tagId = o["tagId"]?.jsonPrimitive?.content ?: tagObj?.get("id")?.jsonPrimitive?.content ?: "focus",
             tagLabel = o["tagLabel"]?.jsonPrimitive?.content ?: tagObj?.get("name")?.jsonPrimitive?.content ?: "專注",
-            tagColor = o["tagColor"]?.jsonPrimitive?.content ?: tagObj?.get("color")?.jsonPrimitive?.content ?: "#0A84FF",
-            tagIcon = o["tagIcon"]?.jsonPrimitive?.content ?: tagObj?.get("icon")?.jsonPrimitive?.content ?: "✦",
+            tagColor = o["tagColor"]?.jsonPrimitive?.content ?: tagObj?.get("color")?.jsonPrimitive?.content ?: "#F2AD84",
+            tagIcon = o["tagIcon"]?.jsonPrimitive?.content ?: tagObj?.get("icon")?.jsonPrimitive?.content ?: "target",
             focusScore = o["focusScore"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 100),
             status = if (o["status"]?.jsonPrimitive?.content == "diverted") "diverted" else "arrived"
         )
