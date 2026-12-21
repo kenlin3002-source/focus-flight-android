@@ -42,6 +42,9 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debugConfig")
+            if (!hasGoogleServices) {
+                applicationIdSuffix = ".preview"
+            }
         }
         release {
             isMinifyEnabled = false
