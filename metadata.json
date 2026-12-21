@@ -1,0 +1,8 @@
+{
+  "name": "Focus Flight",
+  "description": "1:1 real-time aviation focus timer with global routes, iOS-styled dark cockpit, 3D globe, focus analytics, offline local storage, and optional Google Sign-In cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

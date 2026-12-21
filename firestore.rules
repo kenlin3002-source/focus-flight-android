@@ -1,0 +1,154 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.passengerName is string && data.passengerName.size() >= 1 && data.passengerName.size() <= 40 &&
+        data.homeBase is string && data.homeBase.size() == 3 && data.homeBase.matches('^[A-Z]{3}$') &&
+        data.avatarIcon is string && data.avatarIcon.size() >= 1 && data.avatarIcon.size() <= 16 &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 16 &&
+        data.currentAirport is string && data.currentAirport.size() == 3 && data.currentAirport.matches('^[A-Z]{3}$') &&
+        data.locationLocked is bool &&
+        data.defaultSeat is string && data.defaultSeat.size() >= 1 && data.defaultSeat.size() <= 6 &&
+        data.defaultCabin in ['FIRST CLASS', 'BUSINESS', 'ECONOMY'] &&
+        data.autoCabinAudio is bool &&
+        data.chimeEnabled is bool &&
+        data.language in ['zh-Hant', 'en'] &&
+        data.tags is list && data.tags.size() <= 30 &&
+        (data.tags.size() == 0 || data.tags[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFlightLog(data, userId) {
+      return data.userId == userId &&
+        data.completedAtIso is string && data.completedAtIso.size() >= 10 && data.completedAtIso.size() <= 40 &&
+        data.originIata is string && data.originIata.size() == 3 && data.originIata.matches('^[A-Z]{3}$') &&
+        data.originCity is string && data.originCity.size() >= 1 && data.originCity.size() <= 80 &&
+        (!('originCountry' in data) || data.originCountry == null || (data.originCountry is string && data.originCountry.size() <= 80)) &&
+        data.originLat is number && data.originLat >= -90 && data.originLat <= 90 &&
+        data.originLon is number && data.originLon >= -180 && data.originLon <= 180 &&
+        data.destIata is string && data.destIata.size() == 3 && data.destIata.matches('^[A-Z]{3}$') &&
+        data.destCity is string && data.destCity.size() >= 1 && data.destCity.size() <= 80 &&
+        (!('destCountry' in data) || data.destCountry == null || (data.destCountry is string && data.destCountry.size() <= 80)) &&
+        data.destLat is number && data.destLat >= -90 && data.destLat <= 90 &&
+        data.destLon is number && data.destLon >= -180 && data.destLon <= 180 &&
+        data.airlineIata is string && data.airlineIata.size() <= 4 &&
+        data.airlineName is string && data.airlineName.size() >= 1 && data.airlineName.size() <= 80 &&
+        (!('airlineZh' in data) || data.airlineZh == null || (data.airlineZh is string && data.airlineZh.size() <= 80)) &&
+        data.airlineColor is string && data.airlineColor.size() >= 4 && data.airlineColor.size() <= 16 &&
+        data.flightNumber is string && data.flightNumber.size() >= 1 && data.flightNumber.size() <= 24 &&
+        data.aircraftCode is string && data.aircraftCode.size() <= 12 &&
+        data.aircraftName is string && data.aircraftName.size() >= 1 && data.aircraftName.size() <= 80 &&
+        data.seat is string && data.seat.size() >= 1 && data.seat.size() <= 6 &&
+        data.blockDurationMin is int && data.blockDurationMin >= 1 && data.blockDurationMin <= 3000 &&
+        data.actualWallSec is int && data.actualWallSec >= 0 && data.actualWallSec <= 200000 &&
+        data.distanceKm is int && data.distanceKm >= 0 && data.distanceKm <= 45000 &&
+        data.distanceNm is int && data.distanceNm >= 0 && data.distanceNm <= 25000 &&
+        data.speedMode is string && data.speedMode.size() >= 1 && data.speedMode.size() <= 24 &&
+        (!('focusGoal' in data) || data.focusGoal == null || (data.focusGoal is string && data.focusGoal.size() <= 200)) &&
+        data.tagId is string && data.tagId.size() >= 1 && data.tagId.size() <= 40 &&
+        data.tagLabel is string && data.tagLabel.size() >= 1 && data.tagLabel.size() <= 30 &&
+        data.tagColor is string && data.tagColor.size() >= 4 && data.tagColor.size() <= 16 &&
+        data.tagIcon is string && data.tagIcon.size() >= 1 && data.tagIcon.size() <= 12 &&
+        (!('focusScore' in data) || data.focusScore == null || (data.focusScore is int && data.focusScore >= 0 && data.focusScore <= 100)) &&
+        data.status in ['arrived', 'diverted'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'passengerName', 'homeBase', 'avatarIcon', 'avatarColor',
+          'currentAirport', 'locationLocked', 'defaultSeat', 'defaultCabin', 'autoCabinAudio',
+          'chimeEnabled', 'language', 'tags', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'passengerName', 'homeBase', 'avatarIcon', 'avatarColor',
+          'currentAirport', 'locationLocked', 'defaultSeat', 'defaultCabin', 'autoCabinAudio',
+          'chimeEnabled', 'language', 'tags', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserAccount(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'passengerName', 'homeBase', 'avatarIcon', 'avatarColor',
+          'currentAirport', 'locationLocked', 'defaultSeat', 'defaultCabin', 'autoCabinAudio',
+          'chimeEnabled', 'language', 'tags', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /flights/{flightId} {
+        allow get: if isOwner(userId) && isValidId(flightId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(flightId) &&
+          incoming().keys().hasAll([
+            'userId', 'completedAtIso', 'originIata', 'originCity', 'originLat', 'originLon',
+            'destIata', 'destCity', 'destLat', 'destLon', 'airlineIata', 'airlineName',
+            'airlineColor', 'flightNumber', 'aircraftCode', 'aircraftName', 'seat',
+            'blockDurationMin', 'actualWallSec', 'distanceKm', 'distanceNm', 'speedMode',
+            'tagId', 'tagLabel', 'tagColor', 'tagIcon', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'completedAtIso', 'originIata', 'originCity', 'originCountry', 'originLat', 'originLon',
+            'destIata', 'destCity', 'destCountry', 'destLat', 'destLon', 'airlineIata', 'airlineName',
+            'airlineZh', 'airlineColor', 'flightNumber', 'aircraftCode', 'aircraftName', 'seat',
+            'blockDurationMin', 'actualWallSec', 'distanceKm', 'distanceNm', 'speedMode', 'focusGoal',
+            'tagId', 'tagLabel', 'tagColor', 'tagIcon', 'focusScore', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidFlightLog(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(flightId) &&
+          isValidFlightLog(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'focusScore', 'focusGoal', 'tagId', 'tagLabel', 'tagColor', 'tagIcon', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(flightId);
+      }
+    }
+  }
+}

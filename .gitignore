@@ -1,0 +1,13 @@
+# Focus Flight — Git Ignore
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+local.properties
+.gradle/
+build/
+app/build/
+*-debug.log
