@@ -24,10 +24,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -469,7 +472,7 @@ private fun DeveloperAboutModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(palette.bgTop.copy(alpha = if (palette.isDark) 0.86f else 0.78f))
+                .background(palette.bgTop.copy(alpha = if (palette.isDark) 0.72f else 0.62f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -477,7 +480,7 @@ private fun DeveloperAboutModal(
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 84.dp),
             contentAlignment = Alignment.Center
         ) {
             DeveloperAboutCard(lang = lang)
@@ -534,8 +537,20 @@ private fun DeveloperAboutCard(
         targetGlowY = (pos.y / cardSize.height).coerceIn(0f, 1f)
     }
 
-    IosGlassCard(
+    // Opaque surface prevents settings text behind the dialog from bleeding through the card center.
+    val surfaceTop = palette.sheetBg
+    val surfaceBottom = if (palette.isDark) palette.bgTop else palette.bgMid
+    val rimBrush = Brush.linearGradient(
+        listOf(
+            palette.glassRimStart,
+            palette.glassRimMid,
+            palette.glassRimEnd
+        )
+    )
+
+    Box(
         modifier = modifier
+            .fillMaxWidth()
             .widthIn(max = 320.dp)
             .onSizeChanged { cardSize = it }
             .graphicsLayer {
@@ -545,7 +560,44 @@ private fun DeveloperAboutCard(
                 this.scaleY = scale
                 cameraDistance = 12f * density
             }
+            .shadow(
+                elevation = if (palette.isDark) 24.dp else 18.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.16f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.65f else 0.20f)
+            )
             .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(surfaceTop, surfaceBottom)
+                )
+            )
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (palette.isDark) 0.055f else 0.30f),
+                        Color.Transparent
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(550f, 880f)
+                )
+            )
+            .border(width = 0.85.dp, brush = rimBrush, shape = cardShape)
+            .drawBehind {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            palette.glassHighlight.copy(alpha = if (palette.isDark) 0.28f else 0.82f),
+                            palette.glassHighlight.copy(alpha = if (palette.isDark) 0.08f else 0.25f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(size.width * 0.10f, 1.dp.toPx()),
+                    end = Offset(size.width * 0.88f, 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
             .drawWithContent {
                 drawContent()
                 if (glowAlpha > 0.001f) {
@@ -555,7 +607,7 @@ private fun DeveloperAboutCard(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 Color(0xFFFFF7EE).copy(alpha = glowAlpha),
-                                Color(0xFFF2AD84).copy(alpha = glowAlpha * 0.25f),
+                                palette.accent.copy(alpha = glowAlpha * 0.25f),
                                 Color.Transparent
                             ),
                             center = center,
@@ -587,10 +639,8 @@ private fun DeveloperAboutCard(
                     }
                 }
             }
-            .testTag("about_developer_card"),
-        cornerRadius = 28.dp,
-        elevated = true,
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 30.dp)
+            .testTag("about_developer_card")
+            .padding(horizontal = 24.dp, vertical = 32.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -626,8 +676,8 @@ private fun DeveloperAboutCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted
             )
-            Spacer(Modifier.height(10.dp))
-            EntingStudioDarkLockup(
+            Spacer(Modifier.height(12.dp))
+            EntingStudioLockup(
                 label = Strings.t(lang, "settings.aboutDev")
             )
         }
@@ -635,47 +685,51 @@ private fun DeveloperAboutCard(
 }
 
 /**
- * Horizontal dark lockup faithfully matching enting_horizontal_dark.svg:
- * background #101319, stroke emblem #FAF7F4 + #F2AD84, hairline divider, JetBrains Mono wordmark.
+ * Borderless horizontal lockup from enting_horizontal_dark.svg that blends directly
+ * into the card surface across all warm Dark & Light themes.
  */
 @Composable
-private fun EntingStudioDarkLockup(
+private fun EntingStudioLockup(
     label: String,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val ink = Color(0xFFFAF7F4)
-    val lockupBg = Color(0xFF101319)
+    val palette = LocalLiquidPalette.current
 
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(lockupBg)
-            .border(0.75.dp, ink.copy(alpha = 0.12f), shape)
-            .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_enting_studio_mark),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.height(26.dp)
-        )
+        Box(modifier = Modifier.height(26.dp).aspectRatio(74f / 88f)) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_enting_studio_mark),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(palette.textPrimary),
+                modifier = Modifier.matchParentSize()
+            )
+            Image(
+                painter = painterResource(id = R.drawable.ic_enting_studio_mark_accent),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(palette.accent),
+                modifier = Modifier.matchParentSize()
+            )
+        }
         Box(
             modifier = Modifier
                 .width(1.dp)
                 .height(22.dp)
-                .background(ink.copy(alpha = 0.16f))
+                .background(palette.textPrimary.copy(alpha = 0.18f))
         )
         Text(
             text = label.uppercase(),
             fontFamily = MonoFont,
             fontWeight = FontWeight.Medium,
-            fontSize = 12.5.sp,
+            fontSize = 13.5.sp,
             letterSpacing = 0.22.em,
-            color = ink,
+            color = palette.textPrimary,
             maxLines = 1,
             softWrap = false
         )
