@@ -57,6 +57,7 @@ fun ExploreHubScreen(
     onExportJsonClick: () -> Unit,
     onImportMergeClick: () -> Unit,
     onImportReplaceClick: () -> Unit,
+    onOpenAboutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lang = ui.lang
@@ -92,6 +93,7 @@ fun ExploreHubScreen(
                 onExportJsonClick = onExportJsonClick,
                 onImportMergeClick = onImportMergeClick,
                 onImportReplaceClick = onImportReplaceClick,
+                onOpenAboutClick = onOpenAboutClick,
                 modifier = modifier
             )
         }

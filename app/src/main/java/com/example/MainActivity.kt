@@ -1,6 +1,7 @@
 package com.example
 
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -41,6 +42,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -67,6 +70,7 @@ import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.DispatchScreen
 import com.example.ui.screens.ExploreHubScreen
 import com.example.ui.screens.LogbookScreen
+import com.example.ui.screens.DeveloperAboutCard
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -165,163 +169,233 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
             ui.activeTab == MainTab.DISPATCH &&
             ui.dispatch.itineraries.isNotEmpty()
 
+        var showAboutModal by remember { mutableStateOf(false) }
+        val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val aboutBackdropBlur by animateDpAsState(
+            targetValue = if (showAboutModal && supportsHardwareBlur) 34.dp else 0.dp,
+            animationSpec = tween(durationMillis = 240),
+            label = "aboutFullBackdropBlur"
+        )
+
         CockpitBackdrop {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Edge-to-edge full-screen content layer (flows smoothly behind floating dock!)
-                Column(modifier = Modifier.fillMaxSize()) {
-                    FocusTopBar(
-                        ui = ui,
-                        onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) }
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        if (ui.isLoadingDb) {
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
-                                Text(
-                                    text = if (ui.lang == AppLang.EN) "Loading charts…" else "載入航圖資料…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary
-                                )
-                            }
-                        } else {
-                            val constrainedModifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 720.dp)
-
-                            if (ui.isFlying) {
-                                CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                // Entire app chrome (top bar, settings content, floating dock) blurs uniformly edge-to-edge.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (aboutBackdropBlur > 0.dp) {
+                                Modifier.blur(aboutBackdropBlur, BlurredEdgeTreatment.Rectangle)
                             } else {
-                                AnimatedContent(
-                                    targetState = ui.activeTab,
-                                    transitionSpec = {
-                                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                                    },
-                                    label = "mainTabTransition"
-                                ) { tab ->
-                                    when (tab) {
-                                        MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                        MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                        MainTab.EXPLORE -> ExploreHubScreen(
-                                            ui = ui,
-                                            vm = vm,
-                                            onExportJsonClick = {
-                                                val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
-                                                exportLauncher.launch("focus-flight-backup-$stamp.json")
-                                            },
-                                            onImportMergeClick = {
-                                                pendingImportReplace = false
-                                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                            },
-                                            onImportReplaceClick = {
-                                                pendingImportReplace = true
-                                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                            },
-                                            modifier = constrainedModifier
-                                        )
+                                Modifier
+                            }
+                        )
+                ) {
+                    // Edge-to-edge full-screen content layer (flows smoothly behind floating dock!)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        FocusTopBar(
+                            ui = ui,
+                            onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) }
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            if (ui.isLoadingDb) {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
+                                    Text(
+                                        text = if (ui.lang == AppLang.EN) "Loading charts…" else "載入航圖資料…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            } else {
+                                val constrainedModifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 720.dp)
+
+                                if (ui.isFlying) {
+                                    CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                } else {
+                                    AnimatedContent(
+                                        targetState = ui.activeTab,
+                                        transitionSpec = {
+                                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                        },
+                                        label = "mainTabTransition"
+                                    ) { tab ->
+                                        when (tab) {
+                                            MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                            MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                            MainTab.EXPLORE -> ExploreHubScreen(
+                                                ui = ui,
+                                                vm = vm,
+                                                onExportJsonClick = {
+                                                    val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
+                                                    exportLauncher.launch("focus-flight-backup-$stamp.json")
+                                                },
+                                                onImportMergeClick = {
+                                                    pendingImportReplace = false
+                                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                },
+                                                onImportReplaceClick = {
+                                                    pendingImportReplace = true
+                                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                },
+                                                onOpenAboutClick = { showAboutModal = true },
+                                                modifier = constrainedModifier
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Soft bottom dissolve scrim + Single-Row iOS 26 Liquid Glass Floating Dock
-                if (!ui.isFlying) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(106.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        palette.bgBottom.copy(alpha = if (palette.isDark) 0.72f else 0.76f),
-                                        palette.bgBottom.copy(alpha = if (palette.isDark) 0.94f else 0.95f)
-                                    )
-                                )
-                            )
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IosLiquidFloatingTabBar(
-                            activeTab = ui.activeTab,
-                            logCount = ui.logbook.size,
-                            lang = ui.lang,
-                            onSelectTab = { vm.selectTab(it) },
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        AnimatedVisibility(
-                            visible = canBoardNow,
-                            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
-                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
-                        ) {
-                            // Decoupled iOS 26 Liquid Glass Action Orb (eliminates heavy double-stacked bottom bar!)
-                            Box(
-                                modifier = Modifier
-                                    .size(58.dp)
-                                    .shadow(
-                                        elevation = if (palette.isDark) 8.dp else 10.dp,
-                                        shape = CircleShape,
-                                        ambientColor = palette.accent.copy(alpha = 0.35f),
-                                        spotColor = palette.accent.copy(alpha = 0.35f)
-                                    )
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(palette.accent, palette.accentSecondary)
+                    // Soft bottom dissolve scrim + Single-Row iOS 26 Liquid Glass Floating Dock
+                    if (!ui.isFlying) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(106.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            palette.bgBottom.copy(alpha = if (palette.isDark) 0.72f else 0.76f),
+                                            palette.bgBottom.copy(alpha = if (palette.isDark) 0.94f else 0.95f)
                                         )
                                     )
-                                    .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                                    .iosPressClickable { vm.openBoardingPassSheet() }
-                                    .testTag("dispatch_issue_bp_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ConfirmationNumber,
-                                    contentDescription = Strings.t(ui.lang, "dispatch.preview.cta"),
-                                    tint = palette.accentOnFill,
-                                    modifier = Modifier.size(23.dp)
                                 )
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .widthIn(max = 640.dp)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IosLiquidFloatingTabBar(
+                                activeTab = ui.activeTab,
+                                logCount = ui.logbook.size,
+                                lang = ui.lang,
+                                onSelectTab = { vm.selectTab(it) },
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            AnimatedVisibility(
+                                visible = canBoardNow,
+                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
+                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
+                            ) {
+                                // Decoupled iOS 26 Liquid Glass Action Orb (eliminates heavy double-stacked bottom bar!)
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .shadow(
+                                            elevation = if (palette.isDark) 8.dp else 10.dp,
+                                            shape = CircleShape,
+                                            ambientColor = palette.accent.copy(alpha = 0.35f),
+                                            spotColor = palette.accent.copy(alpha = 0.35f)
+                                        )
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(palette.accent, palette.accentSecondary)
+                                            )
+                                        )
+                                        .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                        .iosPressClickable { vm.openBoardingPassSheet() }
+                                        .testTag("dispatch_issue_bp_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ConfirmationNumber,
+                                        contentDescription = Strings.t(ui.lang, "dispatch.preview.cta"),
+                                        tint = palette.accentOnFill,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
                             }
                         }
                     }
+
+                    // Floating Snackbar neatly cleared above dock
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = if (ui.isFlying) 16.dp else 86.dp, start = 20.dp, end = 20.dp)
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = palette.sheetBg,
+                            contentColor = palette.textPrimary,
+                            shape = CircleShape
+                        )
+                    }
                 }
 
-                // Floating Snackbar neatly cleared above dock
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = if (ui.isFlying) 16.dp else 86.dp, start = 20.dp, end = 20.dp)
-                ) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = palette.sheetBg,
-                        contentColor = palette.textPrimary,
-                        shape = CircleShape
-                    )
+                // Seamless edge-to-edge About overlay spanning behind status bar and gesture bar
+                BackHandler(enabled = showAboutModal) {
+                    showAboutModal = false
+                }
+                AnimatedVisibility(
+                    visible = showAboutModal,
+                    enter = fadeIn(tween(220)),
+                    exit = fadeOut(tween(180))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                palette.bgTop.copy(
+                                    alpha = when {
+                                        supportsHardwareBlur && palette.isDark -> 0.46f
+                                        supportsHardwareBlur -> 0.38f
+                                        palette.isDark -> 0.90f
+                                        else -> 0.85f
+                                    }
+                                )
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { showAboutModal = false }
+                            )
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 84.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        DeveloperAboutCard(
+                            lang = ui.lang,
+                            modifier = Modifier.animateEnterExit(
+                                enter = scaleIn(
+                                    initialScale = 0.92f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ),
+                                exit = scaleOut(targetScale = 0.94f, animationSpec = tween(160))
+                            )
+                        )
+                    }
                 }
             }
         }

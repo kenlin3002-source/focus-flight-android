@@ -293,7 +293,7 @@ object Strings {
         "settings.factoryResetConfirm" to "將清空本機所有紀錄與設定，確定繼續？",
         "settings.aboutKicker" to "關於",
         "settings.aboutRow" to "關於 Focus Flight",
-        "settings.aboutDev" to "Enting Lin",
+        "settings.aboutDev" to "Enting Studio",
         "about.version" to "v3.2",
         "about.developer" to "Developer",
 
@@ -582,7 +582,7 @@ object Strings {
         "settings.factoryResetConfirm" to "Erase all local flights and reset settings?",
         "settings.aboutKicker" to "About",
         "settings.aboutRow" to "About Focus Flight",
-        "settings.aboutDev" to "Enting Lin",
+        "settings.aboutDev" to "Enting Studio",
         "about.version" to "v3.2",
         "about.developer" to "Developer",
 

@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,18 +22,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import kotlin.math.max
 import com.example.R
 import com.example.data.AnalyticsEngine
 import com.example.i18n.AppLang
@@ -44,6 +63,7 @@ fun ExploreSettingsSubView(
     onExportJsonClick: () -> Unit,
     onImportMergeClick: () -> Unit,
     onImportReplaceClick: () -> Unit,
+    onOpenAboutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,7 +84,6 @@ fun ExploreSettingsSubView(
     var showResetLocConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showFactoryConfirm by remember { mutableStateOf(false) }
-    var showAboutModal by remember { mutableStateOf(false) }
 
     val pilotRank = remember(ui.logbook) {
         AnalyticsEngine.computePilotRank(ui.logbook.sumOf { it.blockDurationMin } / 60.0)
@@ -371,7 +390,7 @@ fun ExploreSettingsSubView(
             IosInsetDivider(56.dp)
             SettingsActionRow(Icons.Rounded.RestartAlt, Strings.t(lang, "settings.factoryResetBtn"), { showFactoryConfirm = true }, iconTint = palette.semanticRed)
             IosInsetDivider(56.dp)
-            SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), { showAboutModal = true }, Modifier.testTag("settings_about_row"), showChevron = true)
+            SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), onOpenAboutClick, Modifier.testTag("settings_about_row"), showChevron = true)
         }
     }
 
@@ -431,73 +450,286 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (showAboutModal) {
-        DeveloperAboutModal(ui = ui, lang = lang, onDismiss = { showAboutModal = false })
-    }
 }
 
 @Composable
-private fun DeveloperAboutModal(
-    ui: FocusFlightUiState,
+internal fun DeveloperAboutCard(
     lang: AppLang,
-    onDismiss: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    val haptic = LocalHapticFeedback.current
+    val maxTiltDeg = 8f
+    val cardShape = RoundedCornerShape(28.dp)
+
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    var isInteracting by remember { mutableStateOf(false) }
+    var targetTiltX by remember { mutableFloatStateOf(0f) }
+    var targetTiltY by remember { mutableFloatStateOf(0f) }
+    var targetGlowX by remember { mutableFloatStateOf(0.5f) }
+    var targetGlowY by remember { mutableFloatStateOf(0.5f) }
+
+    val tiltSpec = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
+    val rotationX by animateFloatAsState(targetTiltX, tiltSpec, label = "aboutTiltX")
+    val rotationY by animateFloatAsState(targetTiltY, tiltSpec, label = "aboutTiltY")
+    val scale by animateFloatAsState(if (isInteracting) 1.02f else 1f, tiltSpec, label = "aboutScale")
+    val glowX by animateFloatAsState(targetGlowX, tiltSpec, label = "aboutGlowX")
+    val glowY by animateFloatAsState(targetGlowY, tiltSpec, label = "aboutGlowY")
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isInteracting) {
+            if (palette.isDark) 0.16f else 0.28f
+        } else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "aboutGlowAlpha"
+    )
+
+    fun updateTilt(pos: Offset) {
+        if (cardSize.width == 0 || cardSize.height == 0) return
+        val nx = ((pos.x / cardSize.width) * 2f - 1f).coerceIn(-1f, 1f)
+        val ny = ((pos.y / cardSize.height) * 2f - 1f).coerceIn(-1f, 1f)
+        targetTiltY = nx * maxTiltDeg
+        targetTiltX = -ny * maxTiltDeg
+        targetGlowX = (pos.x / cardSize.width).coerceIn(0f, 1f)
+        targetGlowY = (pos.y / cardSize.height).coerceIn(0f, 1f)
+    }
+
+    // Opaque surface prevents settings text behind the dialog from bleeding through the card center.
+    val surfaceTop = palette.sheetBg
+    val surfaceBottom = if (palette.isDark) palette.bgTop else palette.bgMid
+    val rimBrush = Brush.linearGradient(
+        listOf(
+            palette.glassRimStart,
+            palette.glassRimMid,
+            palette.glassRimEnd
+        )
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 284.dp)
+            .onSizeChanged { cardSize = it }
+            .graphicsLayer {
+                this.rotationX = rotationX
+                this.rotationY = rotationY
+                this.scaleX = scale
+                this.scaleY = scale
+                cameraDistance = 12f * density
+            }
+            .shadow(
+                elevation = if (palette.isDark) 24.dp else 18.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.16f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.65f else 0.20f)
+            )
+            .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(surfaceTop, surfaceBottom)
+                )
+            )
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (palette.isDark) 0.055f else 0.30f),
+                        Color.Transparent
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(550f, 880f)
+                )
+            )
+            .border(width = 0.85.dp, brush = rimBrush, shape = cardShape)
+            .drawBehind {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            palette.glassHighlight.copy(alpha = if (palette.isDark) 0.28f else 0.82f),
+                            palette.glassHighlight.copy(alpha = if (palette.isDark) 0.08f else 0.25f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(size.width * 0.10f, 1.dp.toPx()),
+                    end = Offset(size.width * 0.88f, 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+            .drawWithContent {
+                drawContent()
+                if (glowAlpha > 0.001f) {
+                    val center = Offset(size.width * glowX, size.height * glowY)
+                    val radius = max(size.width, size.height) * 0.85f
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFF7EE).copy(alpha = glowAlpha),
+                                palette.accent.copy(alpha = glowAlpha * 0.25f),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = radius
+                        )
+                    )
+                }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    try {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        isInteracting = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        updateTilt(down.position)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.pressed } ?: break
+                            active.consume()
+                            updateTilt(active.position)
+                        }
+                    } finally {
+                        isInteracting = false
+                        targetTiltX = 0f
+                        targetTiltY = 0f
+                        targetGlowX = 0.5f
+                        targetGlowY = 0.5f
+                    }
+                }
+            }
+            .testTag("about_developer_card")
+            .padding(horizontal = 24.dp, vertical = 32.dp)
     ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.focus_flight_icon),
+                contentDescription = "Focus Flight",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "Focus Flight",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = Strings.t(lang, "about.version"),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent
+            )
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = palette.divider,
+                modifier = Modifier.width(64.dp)
+            )
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = Strings.t(lang, "about.developer"),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textMuted
+            )
+            Spacer(Modifier.height(12.dp))
+            EntingStudioLockup(
+                label = Strings.t(lang, "settings.aboutDev")
+            )
+        }
+    }
+}
+
+/**
+ * Borderless horizontal lockup from enting_horizontal_dark.svg that blends directly
+ * into the card surface across all warm Dark & Light themes.
+ */
+@Composable
+private fun EntingStudioLockup(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalLiquidPalette.current
+
+    Row(
+        modifier = modifier
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(modifier = Modifier.height(26.dp).aspectRatio(74f / 88f)) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_enting_studio_mark),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(palette.textPrimary),
+                modifier = Modifier.matchParentSize()
+            )
+            Image(
+                painter = painterResource(id = R.drawable.ic_enting_studio_mark_accent),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(palette.accent),
+                modifier = Modifier.matchParentSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(22.dp)
+                .background(palette.textPrimary.copy(alpha = 0.18f))
+        )
+        Text(
+            text = label.uppercase(),
+            fontFamily = MonoFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.5.sp,
+            letterSpacing = 0.22.em,
+            color = palette.textPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Preview(name = "About Modal - Dark", showBackground = true, widthDp = 390, heightDp = 640)
+@Composable
+private fun DeveloperAboutModalDarkPreview() {
+    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+        val palette = LocalLiquidPalette.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(palette.bgTop.copy(alpha = 0.94f))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(20.dp)
+                .background(palette.bgTop)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopStart).testTag("about_modal_close_btn")
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = palette.textPrimary)
-            }
+            DeveloperAboutCard(lang = AppLang.ZH_HANT)
+        }
+    }
+}
 
-            IosGlassCard(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(max = 320.dp)
-                    .testTag("about_developer_card"),
-                cornerRadius = 28.dp,
-                elevated = true,
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 32.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.focus_flight_icon),
-                        contentDescription = "Focus Flight",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text("Focus Flight", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                    Text(Strings.t(lang, "about.version"), style = MaterialTheme.typography.labelMedium, color = palette.accent)
-                    if (ui.db != null) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "${ui.db.airports.size} airports · ${ui.db.airlines.size} airlines",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = palette.textMuted
-                        )
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text(Strings.t(lang, "about.developer"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                    Spacer(Modifier.height(4.dp))
-                    Text(Strings.t(lang, "settings.aboutDev"), style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                }
-            }
+@Preview(name = "About Modal - Light", showBackground = true, widthDp = 390, heightDp = 640)
+@Composable
+private fun DeveloperAboutModalLightPreview() {
+    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.LIGHT) {
+        val palette = LocalLiquidPalette.current
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.bgTop)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            DeveloperAboutCard(lang = AppLang.ZH_HANT)
         }
     }
 }
