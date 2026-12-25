@@ -89,7 +89,7 @@ class LocalPersistenceAndI18nTest {
 
         assertEquals("暖曦", Strings.t(AppLang.ZH_HANT, "theme.horizon"))
         assertEquals("暖苔", Strings.t(AppLang.ZH_HANT, "theme.sage"))
-        assertEquals("Enting Lin", Strings.t(AppLang.EN, "settings.aboutDev"))
+        assertEquals("Enting Studio", Strings.t(AppLang.EN, "settings.aboutDev"))
     }
 
     @Test
