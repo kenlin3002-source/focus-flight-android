@@ -8,11 +8,11 @@ __pycache__/
 *.swp
 local.properties
 .gradle/
+.kotlin/
 build/
 app/build/
 *-debug.log
 
-# Local temporary web reference & handoff (do not commit to Android repo)
+# Local temporary web reference & local signing keystore (do not commit)
 _web_reference/
-HANDOFF.md
 debug.keystore
