@@ -5,10 +5,14 @@ import com.example.i18n.Strings
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class AnalyticsPeriod { WEEK, MONTH, YEAR, ALL }
@@ -89,16 +93,27 @@ data class VisitedAirportStat(
 object AnalyticsEngine {
     private val zone: ZoneId get() = ZoneId.systemDefault()
 
-    fun parseEpochMs(iso: String): Long = runCatching {
-        Instant.parse(iso).toEpochMilli()
-    }.getOrElse {
-        runCatching {
-            ZonedDateTime.parse(iso).toInstant().toEpochMilli()
-        }.getOrDefault(System.currentTimeMillis())
+    fun parseEpochMsOrNull(iso: String, zoneId: ZoneId = zone): Long? {
+        val trimmed = iso.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching { Instant.parse(trimmed).toEpochMilli() }
+            .recoverCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }
+            .recoverCatching { ZonedDateTime.parse(trimmed).toInstant().toEpochMilli() }
+            .recoverCatching { LocalDateTime.parse(trimmed).atZone(zoneId).toInstant().toEpochMilli() }
+            .recoverCatching { LocalDate.parse(trimmed).atStartOfDay(zoneId).toInstant().toEpochMilli() }
+            .getOrNull()
     }
 
-    fun getPeriodBounds(period: AnalyticsPeriod, offset: Int, lang: AppLang): PeriodBounds {
-        val today = LocalDate.now(zone)
+    fun parseEpochMs(iso: String): Long = parseEpochMsOrNull(iso) ?: 0L
+
+    fun getPeriodBounds(
+        period: AnalyticsPeriod,
+        offset: Int,
+        lang: AppLang,
+        nowDate: LocalDate = LocalDate.now(zone),
+        zoneId: ZoneId = zone
+    ): PeriodBounds {
+        val safeOffset = offset.coerceIn(-1000, 1000)
         return when (period) {
             AnalyticsPeriod.ALL -> PeriodBounds(
                 period = period,
@@ -108,42 +123,42 @@ object AnalyticsEngine {
                 label = Strings.t(lang, "analytics.allTime")
             )
             AnalyticsPeriod.WEEK -> {
-                val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(offset.toLong())
+                val monday = nowDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(safeOffset.toLong())
                 val sunday = monday.plusDays(6)
                 val fmt = DateTimeFormatter.ofPattern("MM/dd")
                 PeriodBounds(
                     period = period,
-                    offset = offset,
-                    startMs = monday.atStartOfDay(zone).toInstant().toEpochMilli(),
-                    endMs = sunday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+                    offset = safeOffset,
+                    startMs = monday.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                    endMs = sunday.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli(),
                     label = "${monday.format(fmt)} – ${sunday.format(fmt)}"
                 )
             }
             AnalyticsPeriod.MONTH -> {
-                val first = today.withDayOfMonth(1).plusMonths(offset.toLong())
+                val first = nowDate.withDayOfMonth(1).plusMonths(safeOffset.toLong())
                 val next = first.plusMonths(1)
                 val label = if (lang == AppLang.EN) {
-                    first.format(DateTimeFormatter.ofPattern("MMM yyyy"))
+                    first.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))
                 } else {
                     "${first.year} 年 ${first.monthValue} 月"
                 }
                 PeriodBounds(
                     period = period,
-                    offset = offset,
-                    startMs = first.atStartOfDay(zone).toInstant().toEpochMilli(),
-                    endMs = next.atStartOfDay(zone).toInstant().toEpochMilli(),
+                    offset = safeOffset,
+                    startMs = first.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                    endMs = next.atStartOfDay(zoneId).toInstant().toEpochMilli(),
                     label = label
                 )
             }
             AnalyticsPeriod.YEAR -> {
-                val yr = today.year + offset
+                val yr = nowDate.year + safeOffset
                 val start = LocalDate.of(yr, 1, 1)
                 val end = LocalDate.of(yr + 1, 1, 1)
                 PeriodBounds(
                     period = period,
-                    offset = offset,
-                    startMs = start.atStartOfDay(zone).toInstant().toEpochMilli(),
-                    endMs = end.atStartOfDay(zone).toInstant().toEpochMilli(),
+                    offset = safeOffset,
+                    startMs = start.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                    endMs = end.atStartOfDay(zoneId).toInstant().toEpochMilli(),
                     label = if (lang == AppLang.EN) "$yr" else "$yr 年"
                 )
             }
@@ -154,7 +169,7 @@ object AnalyticsEngine {
         val s = bounds.startMs ?: return records
         val e = bounds.endMs ?: return records
         return records.filter { rec ->
-            val ms = parseEpochMs(rec.completedAtIso)
+            val ms = parseEpochMsOrNull(rec.completedAtIso) ?: return@filter false
             ms in s until e
         }
     }
@@ -171,17 +186,22 @@ object AnalyticsEngine {
         var scoreCount = 0
 
         for (r in records) {
-            totalMin += r.blockDurationMin
-            totalWall += r.actualWallSec
-            totalKm += r.distanceKm
-            totalNm += r.distanceNm
-            airports.add(r.originIata)
-            airports.add(r.destIata)
-            if (r.originCountry.isNotBlank()) countries.add(r.originCountry)
-            if (r.destCountry.isNotBlank()) countries.add(r.destCountry)
-            if (r.airlineIata.isNotBlank()) airlines.add(r.airlineIata)
+            totalMin += max(0, r.blockDurationMin)
+            totalWall += max(0, r.actualWallSec)
+            totalKm += max(0, r.distanceKm)
+            totalNm += max(0, r.distanceNm)
+            val orig = r.originIata.trim().uppercase()
+            val dest = r.destIata.trim().uppercase()
+            if (orig.isNotEmpty()) airports.add(orig)
+            if (dest.isNotEmpty()) airports.add(dest)
+            val origCountry = r.originCountry.trim()
+            val destCountry = r.destCountry.trim()
+            if (origCountry.isNotEmpty()) countries.add(origCountry)
+            if (destCountry.isNotEmpty()) countries.add(destCountry)
+            val airline = r.airlineIata.trim().uppercase()
+            if (airline.isNotEmpty()) airlines.add(airline)
             if (r.focusScore != null) {
-                scoreSum += r.focusScore
+                scoreSum += r.focusScore.coerceIn(0, 100)
                 scoreCount++
             }
         }
@@ -201,7 +221,13 @@ object AnalyticsEngine {
         )
     }
 
-    fun buildPeriodSeries(records: List<FlightLogRecord>, bounds: PeriodBounds, lang: AppLang): List<PeriodBarPoint> {
+    fun buildPeriodSeries(
+        records: List<FlightLogRecord>,
+        bounds: PeriodBounds,
+        lang: AppLang,
+        nowDate: LocalDate = LocalDate.now(zone),
+        zoneId: ZoneId = zone
+    ): List<PeriodBarPoint> {
         return when (bounds.period) {
             AnalyticsPeriod.WEEK -> {
                 val labels = if (lang == AppLang.EN) listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -209,8 +235,9 @@ object AnalyticsEngine {
                 val mins = IntArray(7)
                 val cnts = IntArray(7)
                 for (r in records) {
-                    val dow = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone).dayOfWeek.value - 1
-                    mins[dow] += r.blockDurationMin
+                    val ms = parseEpochMsOrNull(r.completedAtIso, zoneId) ?: continue
+                    val dow = Instant.ofEpochMilli(ms).atZone(zoneId).dayOfWeek.value - 1
+                    mins[dow] += max(0, r.blockDurationMin)
                     cnts[dow]++
                 }
                 labels.mapIndexed { i, lbl -> PeriodBarPoint(lbl, mins[i], cnts[i]) }
@@ -220,9 +247,10 @@ object AnalyticsEngine {
                 val mins = IntArray(6)
                 val cnts = IntArray(6)
                 for (r in records) {
-                    val dom = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone).dayOfMonth
+                    val ms = parseEpochMsOrNull(r.completedAtIso, zoneId) ?: continue
+                    val dom = Instant.ofEpochMilli(ms).atZone(zoneId).dayOfMonth
                     val idx = ((dom - 1) / 5).coerceIn(0, 5)
-                    mins[idx] += r.blockDurationMin
+                    mins[idx] += max(0, r.blockDurationMin)
                     cnts[idx]++
                 }
                 ranges.mapIndexed { i, lbl -> PeriodBarPoint(lbl, mins[i], cnts[i]) }
@@ -231,25 +259,26 @@ object AnalyticsEngine {
                 val mins = IntArray(12)
                 val cnts = IntArray(12)
                 for (r in records) {
-                    val mo = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone).monthValue - 1
-                    mins[mo] += r.blockDurationMin
+                    val ms = parseEpochMsOrNull(r.completedAtIso, zoneId) ?: continue
+                    val mo = Instant.ofEpochMilli(ms).atZone(zoneId).monthValue - 1
+                    mins[mo] += max(0, r.blockDurationMin)
                     cnts[mo]++
                 }
                 (0..11).map { i -> PeriodBarPoint("${i + 1}", mins[i], cnts[i]) }
             }
             AnalyticsPeriod.ALL -> {
-                val today = LocalDate.now(zone)
-                val months = (5 downTo 0).map { offset -> today.withDayOfMonth(1).minusMonths(offset.toLong()) }
+                val months = (5 downTo 0).map { offset -> nowDate.withDayOfMonth(1).minusMonths(offset.toLong()) }
                 val map = months.associateWith { intArrayOf(0, 0) }
                 for (r in records) {
-                    val zdt = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone)
+                    val ms = parseEpochMsOrNull(r.completedAtIso, zoneId) ?: continue
+                    val zdt = Instant.ofEpochMilli(ms).atZone(zoneId)
                     val key = LocalDate.of(zdt.year, zdt.monthValue, 1)
                     map[key]?.let {
-                        it[0] += r.blockDurationMin
+                        it[0] += max(0, r.blockDurationMin)
                         it[1] += 1
                     }
                 }
-                val fmtEn = DateTimeFormatter.ofPattern("MMM")
+                val fmtEn = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
                 months.map { d ->
                     val arr = map[d]!!
                     val lbl = if (lang == AppLang.EN) d.format(fmtEn) else "${d.monthValue}月"
@@ -259,18 +288,23 @@ object AnalyticsEngine {
         }
     }
 
-    fun buildTimeOfDayBuckets(records: List<FlightLogRecord>, lang: AppLang): List<TimeOfDayBucket> {
+    fun buildTimeOfDayBuckets(
+        records: List<FlightLogRecord>,
+        lang: AppLang,
+        zoneId: ZoneId = zone
+    ): List<TimeOfDayBucket> {
         val mins = IntArray(4)
         val cnts = IntArray(4)
         for (r in records) {
-            val hour = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone).hour
+            val ms = parseEpochMsOrNull(r.completedAtIso, zoneId) ?: continue
+            val hour = Instant.ofEpochMilli(ms).atZone(zoneId).hour
             val idx = when (hour) {
                 in 5..8 -> 0
                 in 9..12 -> 1
                 in 13..17 -> 2
                 else -> 3
             }
-            mins[idx] += r.blockDurationMin
+            mins[idx] += max(0, r.blockDurationMin)
             cnts[idx]++
         }
         val total = mins.sum().coerceAtLeast(1)
@@ -291,14 +325,14 @@ object AnalyticsEngine {
         lang: AppLang,
         liveTags: List<FocusTag> = emptyList()
     ): List<CategoryBreakdownItem> {
-        val totalMin = records.sumOf { it.blockDurationMin }.coerceAtLeast(1)
+        val totalMin = records.sumOf { max(0, it.blockDurationMin) }.coerceAtLeast(1)
         val tagMap = liveTags.associateBy { it.id }
-        return records.groupBy { it.tagId.ifBlank { "focus" } }
+        return records.groupBy { it.tagId.trim().ifBlank { "focus" } }
             .map { (tagId, list) ->
                 val sample = list.first()
                 val live = tagMap[tagId]
-                val mins = list.sumOf { it.blockDurationMin }
-                val rated = list.mapNotNull { it.focusScore }
+                val mins = list.sumOf { max(0, it.blockDurationMin) }
+                val rated = list.mapNotNull { it.focusScore?.coerceIn(0, 100) }
                 val avg = if (rated.isNotEmpty()) rated.average().roundToInt() else null
                 CategoryBreakdownItem(
                     tagId = tagId,
@@ -314,13 +348,17 @@ object AnalyticsEngine {
             .sortedByDescending { it.minutes }
     }
 
-    fun buildScoreAnalysis(records: List<FlightLogRecord>, lang: AppLang): Pair<List<ScoreTierBucket>, List<ScoreTrendPoint>> {
-        val rated = records.filter { it.focusScore != null }
+    fun buildScoreAnalysis(
+        records: List<FlightLogRecord>,
+        lang: AppLang,
+        zoneId: ZoneId = zone
+    ): Pair<List<ScoreTierBucket>, List<ScoreTrendPoint>> {
+        val rated = records.mapNotNull { r -> r.focusScore?.let { r to it.coerceIn(0, 100) } }
         val total = rated.size.coerceAtLeast(1)
-        val c90 = rated.count { (it.focusScore ?: 0) >= 90 }
-        val c75 = rated.count { (it.focusScore ?: 0) in 75..89 }
-        val c50 = rated.count { (it.focusScore ?: 0) in 50..74 }
-        val c0 = rated.count { (it.focusScore ?: 0) < 50 }
+        val c90 = rated.count { it.second >= 90 }
+        val c75 = rated.count { it.second in 75..89 }
+        val c50 = rated.count { it.second in 50..74 }
+        val c0 = rated.count { it.second < 50 }
 
         val tiers = listOf(
             ScoreTierBucket(Strings.t(lang, "analytics.tier.90"), "#83D9A6", c90, c90.toDouble() / total),
@@ -329,13 +367,18 @@ object AnalyticsEngine {
             ScoreTierBucket(Strings.t(lang, "analytics.tier.0"), "#EE8980", c0, c0.toDouble() / total)
         )
 
-        val trend = rated.sortedBy { parseEpochMs(it.completedAtIso) }
+        val trend = rated.sortedBy { parseEpochMsOrNull(it.first.completedAtIso, zoneId) ?: Long.MIN_VALUE }
             .takeLast(12)
-            .map { r ->
-                val dt = Instant.ofEpochMilli(parseEpochMs(r.completedAtIso)).atZone(zone)
+            .map { (r, clampedScore) ->
+                val ms = parseEpochMsOrNull(r.completedAtIso, zoneId)
+                val label = if (ms != null) {
+                    Instant.ofEpochMilli(ms).atZone(zoneId).format(DateTimeFormatter.ofPattern("MM/dd"))
+                } else {
+                    "--/--"
+                }
                 ScoreTrendPoint(
-                    label = dt.format(DateTimeFormatter.ofPattern("MM/dd")),
-                    score = r.focusScore ?: 0,
+                    label = label,
+                    score = clampedScore,
                     flightNumber = r.flightNumber
                 )
             }
@@ -364,20 +407,26 @@ object AnalyticsEngine {
         )
         val map = LinkedHashMap<String, Acc>()
         for (r in records) {
-            val ms = parseEpochMs(r.completedAtIso)
-            val o = map.getOrPut(r.originIata) {
-                Acc(r.originIata, r.originCity, r.originCountry, r.originLat, r.originLon)
+            val ms = parseEpochMsOrNull(r.completedAtIso) ?: 0L
+            val orig = r.originIata.trim().uppercase()
+            if (orig.isNotEmpty()) {
+                val o = map.getOrPut(orig) {
+                    Acc(orig, r.originCity, r.originCountry, r.originLat, r.originLon)
+                }
+                o.deps++
+                o.firstMs = minOf(o.firstMs, ms)
+                o.lastMs = maxOf(o.lastMs, ms)
             }
-            o.deps++
-            o.firstMs = minOf(o.firstMs, ms)
-            o.lastMs = maxOf(o.lastMs, ms)
 
-            val d = map.getOrPut(r.destIata) {
-                Acc(r.destIata, r.destCity, r.destCountry, r.destLat, r.destLon)
+            val dest = r.destIata.trim().uppercase()
+            if (dest.isNotEmpty()) {
+                val d = map.getOrPut(dest) {
+                    Acc(dest, r.destCity, r.destCountry, r.destLat, r.destLon)
+                }
+                d.arrs++
+                d.firstMs = minOf(d.firstMs, ms)
+                d.lastMs = maxOf(d.lastMs, ms)
             }
-            d.arrs++
-            d.firstMs = minOf(d.firstMs, ms)
-            d.lastMs = maxOf(d.lastMs, ms)
         }
         return map.values.map {
             VisitedAirportStat(
@@ -392,10 +441,15 @@ object AnalyticsEngine {
                 firstVisitMs = it.firstMs,
                 lastVisitMs = it.lastMs
             )
-        }
+        }.sortedByDescending { it.lastVisitMs }
     }
 
     fun computePilotRank(totalHours: Double): PilotRank {
+        val safeHours = when {
+            totalHours.isNaN() -> 0.0
+            totalHours == Double.POSITIVE_INFINITY -> Double.MAX_VALUE
+            else -> max(0.0, totalHours)
+        }
         val ranks = listOf(
             Triple(0.0, "見習飛官", "Cadet"),
             Triple(5.0, "二副", "Second Officer"),
@@ -406,12 +460,12 @@ object AnalyticsEngine {
         )
         var currentIdx = 0
         for (i in ranks.indices) {
-            if (totalHours >= ranks[i].first) currentIdx = i
+            if (safeHours >= ranks[i].first) currentIdx = i
         }
         val curr = ranks[currentIdx]
         val next = ranks.getOrNull(currentIdx + 1)
         val progress = if (next == null) 1.0
-        else ((totalHours - curr.first) / (next.first - curr.first)).coerceIn(0.0, 1.0)
+        else ((safeHours - curr.first) / (next.first - curr.first)).coerceIn(0.0, 1.0)
         return PilotRank(
             level = currentIdx + 1,
             minHours = curr.first,

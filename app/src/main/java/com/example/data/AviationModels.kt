@@ -41,10 +41,12 @@ data class Airport(
     }
 
     fun tzLabel(): String {
-        val h = tzOffset.toInt()
-        val m = kotlin.math.abs(((tzOffset - h) * 60).toInt())
-        val sign = if (tzOffset >= 0) "+" else "-"
-        val absH = kotlin.math.abs(h)
+        val safe = if (tzOffset.isFinite()) tzOffset else 0.0
+        val totalMin = kotlin.math.round(safe * 60.0).toInt()
+        val sign = if (totalMin >= 0) "+" else "-"
+        val absMin = kotlin.math.abs(totalMin)
+        val absH = absMin / 60
+        val m = absMin % 60
         return if (m == 0) "UTC$sign$absH" else "UTC$sign$absH:%02d".format(m)
     }
 }
