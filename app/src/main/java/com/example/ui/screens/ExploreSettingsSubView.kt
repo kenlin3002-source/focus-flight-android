@@ -1,20 +1,14 @@
 package com.example.ui.screens
 
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,8 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -44,9 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -57,9 +47,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.math.max
 import com.example.R
 import com.example.data.AnalyticsEngine
@@ -76,6 +63,7 @@ fun ExploreSettingsSubView(
     onExportJsonClick: () -> Unit,
     onImportMergeClick: () -> Unit,
     onImportReplaceClick: () -> Unit,
+    onOpenAboutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -96,29 +84,14 @@ fun ExploreSettingsSubView(
     var showResetLocConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showFactoryConfirm by remember { mutableStateOf(false) }
-    var showAboutModal by remember { mutableStateOf(false) }
 
     val pilotRank = remember(ui.logbook) {
         AnalyticsEngine.computePilotRank(ui.logbook.sumOf { it.blockDurationMin } / 60.0)
     }
 
-    val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val backdropBlurRadius by animateDpAsState(
-        targetValue = if (showAboutModal && supportsHardwareBlur) 26.dp else 0.dp,
-        animationSpec = tween(durationMillis = 220),
-        label = "aboutBackdropBlur"
-    )
-
     Column(
         modifier = modifier
             .fillMaxSize()
-            .then(
-                if (backdropBlurRadius > 0.dp) {
-                    Modifier.blur(backdropBlurRadius, BlurredEdgeTreatment.Rectangle)
-                } else {
-                    Modifier
-                }
-            )
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = 104.dp),
@@ -417,7 +390,7 @@ fun ExploreSettingsSubView(
             IosInsetDivider(56.dp)
             SettingsActionRow(Icons.Rounded.RestartAlt, Strings.t(lang, "settings.factoryResetBtn"), { showFactoryConfirm = true }, iconTint = palette.semanticRed)
             IosInsetDivider(56.dp)
-            SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), { showAboutModal = true }, Modifier.testTag("settings_about_row"), showChevron = true)
+            SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), onOpenAboutClick, Modifier.testTag("settings_about_row"), showChevron = true)
         }
     }
 
@@ -477,78 +450,10 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (showAboutModal) {
-        DeveloperAboutModal(lang = lang, onDismiss = { showAboutModal = false })
-    }
 }
 
 @Composable
-private fun DeveloperAboutModal(
-    lang: AppLang,
-    onDismiss: () -> Unit
-) {
-    val palette = LocalLiquidPalette.current
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val blurPx = with(LocalDensity.current) { 40.dp.roundToPx() }
-    var dialogVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { dialogVisible = true }
-
-    val scrimAlpha by animateFloatAsState(
-        targetValue = when {
-            !dialogVisible -> 0f
-            supportsBlur && palette.isDark -> 0.42f
-            supportsBlur -> 0.34f
-            palette.isDark -> 0.88f
-            else -> 0.82f
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "aboutScrimAlpha"
-    )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        // Apply true GPU Gaussian blur across the entire activity window behind the dialog (top bar & dock included).
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            if (dialogWindow != null) {
-                dialogWindow.setBackgroundDrawableResource(android.R.color.transparent)
-                if (supportsBlur) {
-                    dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    dialogWindow.attributes = dialogWindow.attributes.apply {
-                        blurBehindRadius = blurPx
-                    }
-                    dialogWindow.setDimAmount(0f)
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.bgTop.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 84.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            DeveloperAboutCard(lang = lang)
-        }
-    }
-}
-
-@Composable
-private fun DeveloperAboutCard(
+internal fun DeveloperAboutCard(
     lang: AppLang,
     modifier: Modifier = Modifier
 ) {
@@ -610,7 +515,7 @@ private fun DeveloperAboutCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 320.dp)
+            .widthIn(max = 284.dp)
             .onSizeChanged { cardSize = it }
             .graphicsLayer {
                 this.rotationX = rotationX
