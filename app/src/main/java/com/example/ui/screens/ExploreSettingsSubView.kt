@@ -125,10 +125,10 @@ fun ExploreSettingsSubView(
             Spacer(Modifier.height(10.dp))
 
             val themeItems = listOf(
-                Triple(LiquidPalettes.of(LiquidThemeId.HORIZON, palette.isDark), Strings.t(lang, "theme.horizon"), Strings.t(lang, "theme.horizonTag")),
-                Triple(LiquidPalettes.of(LiquidThemeId.OBSIDIAN, palette.isDark), Strings.t(lang, "theme.obsidian"), null),
-                Triple(LiquidPalettes.of(LiquidThemeId.SAGE, palette.isDark), Strings.t(lang, "theme.sage"), null),
-                Triple(LiquidPalettes.of(LiquidThemeId.AMBER, palette.isDark), Strings.t(lang, "theme.amber"), null)
+                Triple(LiquidPalettes.of(LiquidThemeId.NOIR, palette.isDark), Strings.t(lang, "theme.noir"), Strings.t(lang, "theme.noirTag")),
+                Triple(LiquidPalettes.of(LiquidThemeId.HORIZON, palette.isDark), Strings.t(lang, "theme.horizon"), null),
+                Triple(LiquidPalettes.of(LiquidThemeId.TITANIUM, palette.isDark), Strings.t(lang, "theme.titanium"), null),
+                Triple(LiquidPalettes.of(LiquidThemeId.BLUE_HOUR, palette.isDark), Strings.t(lang, "theme.blue_hour"), null)
             )
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 themeItems.chunked(2).forEach { rowItems ->
@@ -696,7 +696,7 @@ private fun EntingStudioLockup(
 @Preview(name = "About Modal - Dark", showBackground = true, widthDp = 390, heightDp = 640)
 @Composable
 private fun DeveloperAboutModalDarkPreview() {
-    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.DARK) {
         val palette = LocalLiquidPalette.current
         Box(
             modifier = Modifier
@@ -713,7 +713,7 @@ private fun DeveloperAboutModalDarkPreview() {
 @Preview(name = "About Modal - Light", showBackground = true, widthDp = 390, heightDp = 640)
 @Composable
 private fun DeveloperAboutModalLightPreview() {
-    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.LIGHT) {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.LIGHT) {
         val palette = LocalLiquidPalette.current
         Box(
             modifier = Modifier

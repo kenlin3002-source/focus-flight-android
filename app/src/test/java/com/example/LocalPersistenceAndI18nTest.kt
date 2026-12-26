@@ -66,24 +66,39 @@ class LocalPersistenceAndI18nTest {
             assertNotNull("Expected airline drawable $resId to load", context.getDrawable(resId))
         }
 
-        // 4 cohesive warm themes in BOTH Dark and Light modes
+        // 4 Seat 31F Liquid Glass themes in BOTH Dark and Light modes (NOIR default first)
         val darkThemes = LiquidPalettes.all(isDark = true)
         val lightThemes = LiquidPalettes.all(isDark = false)
         assertEquals(4, darkThemes.size)
         assertEquals(4, lightThemes.size)
         assertTrue(darkThemes.all { it.isDark })
         assertTrue(lightThemes.all { !it.isDark })
+        assertEquals(
+            listOf(LiquidThemeId.NOIR, LiquidThemeId.HORIZON, LiquidThemeId.TITANIUM, LiquidThemeId.BLUE_HOUR),
+            darkThemes.map { it.id }
+        )
+        assertEquals(
+            listOf(LiquidThemeId.NOIR, LiquidThemeId.HORIZON, LiquidThemeId.TITANIUM, LiquidThemeId.BLUE_HOUR),
+            lightThemes.map { it.id }
+        )
+        assertEquals("noir", PilotAccount().themeId)
 
+        // Current IDs
+        assertEquals(LiquidThemeId.NOIR, LiquidThemeId.fromId("noir"))
         assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("horizon"))
-        assertEquals(LiquidThemeId.OBSIDIAN, LiquidThemeId.fromId("obsidian"))
-        assertEquals(LiquidThemeId.SAGE, LiquidThemeId.fromId("sage"))
-        assertEquals(LiquidThemeId.AMBER, LiquidThemeId.fromId("amber"))
+        assertEquals(LiquidThemeId.TITANIUM, LiquidThemeId.fromId("titanium"))
+        assertEquals(LiquidThemeId.BLUE_HOUR, LiquidThemeId.fromId("blue_hour"))
 
-        // Legacy theme IDs migrate gracefully
-        assertEquals(LiquidThemeId.SAGE, LiquidThemeId.fromId("aurora"))
+        // Legacy theme IDs migrate gracefully without breaking existing DataStore / Firestore accounts
+        assertEquals(LiquidThemeId.NOIR, LiquidThemeId.fromId("obsidian"))
         assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("prism"))
-        assertEquals(LiquidThemeId.HORIZON, LiquidThemeId.fromId("twilight"))
-        assertEquals(LiquidThemeId.AMBER, LiquidThemeId.fromId("sandstone"))
+        assertEquals(LiquidThemeId.TITANIUM, LiquidThemeId.fromId("sage"))
+        assertEquals(LiquidThemeId.TITANIUM, LiquidThemeId.fromId("aurora"))
+        assertEquals(LiquidThemeId.BLUE_HOUR, LiquidThemeId.fromId("twilight"))
+        assertEquals(LiquidThemeId.BLUE_HOUR, LiquidThemeId.fromId("amber"))
+        assertEquals(LiquidThemeId.BLUE_HOUR, LiquidThemeId.fromId("sandstone"))
+        assertEquals(LiquidThemeId.NOIR, LiquidThemeId.fromId(null))
+        assertEquals(LiquidThemeId.NOIR, LiquidThemeId.fromId("unknown_legacy"))
 
         // Appearance modes parse cleanly
         assertEquals(AppearanceMode.SYSTEM, AppearanceMode.fromId("system"))
@@ -91,8 +106,17 @@ class LocalPersistenceAndI18nTest {
         assertEquals(AppearanceMode.LIGHT, AppearanceMode.fromId("light"))
         assertEquals(AppearanceMode.SYSTEM, AppearanceMode.fromId(null))
 
-        assertEquals("暖曦", Strings.t(AppLang.ZH_HANT, "theme.horizon"))
-        assertEquals("暖苔", Strings.t(AppLang.ZH_HANT, "theme.sage"))
+        // Theme labels & Logo tag moved to NOIR
+        assertEquals("曜石", Strings.t(AppLang.ZH_HANT, "theme.noir"))
+        assertEquals("31F Noir", Strings.t(AppLang.EN, "theme.noir"))
+        assertEquals("Logo", Strings.t(AppLang.ZH_HANT, "theme.noirTag"))
+        assertEquals("Logo", Strings.t(AppLang.EN, "theme.noirTag"))
+        assertEquals("晴空", Strings.t(AppLang.ZH_HANT, "theme.horizon"))
+        assertEquals("Horizon", Strings.t(AppLang.EN, "theme.horizon"))
+        assertEquals("鈦銀", Strings.t(AppLang.ZH_HANT, "theme.titanium"))
+        assertEquals("Titanium", Strings.t(AppLang.EN, "theme.titanium"))
+        assertEquals("暮紫", Strings.t(AppLang.ZH_HANT, "theme.blue_hour"))
+        assertEquals("Blue Hour", Strings.t(AppLang.EN, "theme.blue_hour"))
         assertEquals("Enting Studio", Strings.t(AppLang.EN, "settings.aboutDev"))
     }
 

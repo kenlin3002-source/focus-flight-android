@@ -360,7 +360,7 @@ object BackupManager {
                 if (it == "en") "en" else "zh-Hant"
             },
             themeId = o["themeId"]?.jsonPrimitive?.content
-                ?: prefs?.get("themeId")?.jsonPrimitive?.content ?: "horizon",
+                ?: prefs?.get("themeId")?.jsonPrimitive?.content ?: "noir",
             appearanceMode = o["appearanceMode"]?.jsonPrimitive?.content
                 ?: prefs?.get("appearanceMode")?.jsonPrimitive?.content ?: "system",
             tags = tags

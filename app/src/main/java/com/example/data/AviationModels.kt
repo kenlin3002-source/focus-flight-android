@@ -330,7 +330,7 @@ data class PilotAccount(
     val autoCabinAudio: Boolean = true,
     val chimeEnabled: Boolean = true,
     val language: String = "zh-Hant",
-    val themeId: String = "horizon",
+    val themeId: String = "noir",
     val appearanceMode: String = "system",
     val tags: List<FocusTag> = DefaultTags
 ) {

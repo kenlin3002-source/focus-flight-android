@@ -85,7 +85,7 @@ private fun PreviewSectionTitle(kicker: String, title: String, trailing: String?
 @Preview(name = "Seat 31F Launch Screen", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun Seat31FLaunchPreview() {
-    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.DARK) {
         Seat31FLaunchCanvasContent(
             elapsedSecProvider = { 1.15f },
             exitProgressProvider = { 0f },
@@ -252,14 +252,14 @@ private fun DispatchShellPreviewContent(themeId: LiquidThemeId, appearanceMode: 
                             .size(58.dp)
                             .shadow(10.dp, CircleShape, ambientColor = palette.accent.copy(alpha = 0.35f), spotColor = palette.accent.copy(alpha = 0.35f))
                             .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(palette.accent, palette.accentSecondary)))
+                            .background(Brush.linearGradient(listOf(palette.fabStart, palette.fabMid, palette.fabEnd)))
                             .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ConfirmationNumber,
                             contentDescription = "Boarding Pass",
-                            tint = palette.accentOnFill,
+                            tint = palette.fabInk,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -269,22 +269,22 @@ private fun DispatchShellPreviewContent(themeId: LiquidThemeId, appearanceMode: 
     }
 }
 
-@Preview(name = "1. Horizon Dark (Logo Default)", showBackground = true, widthDp = 390, heightDp = 844)
+@Preview(name = "1. 31F Noir Dark (Logo Default)", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
-fun HorizonDarkDispatchPreview() {
-    DispatchShellPreviewContent(LiquidThemeId.HORIZON, AppearanceMode.DARK)
+fun NoirDarkDispatchPreview() {
+    DispatchShellPreviewContent(LiquidThemeId.NOIR, AppearanceMode.DARK)
 }
 
-@Preview(name = "2. Horizon Light (Logo Warm Daylight)", showBackground = true, widthDp = 390, heightDp = 844)
+@Preview(name = "2. 31F Noir Light (Warm Daylight)", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
-fun HorizonLightDispatchPreview() {
-    DispatchShellPreviewContent(LiquidThemeId.HORIZON, AppearanceMode.LIGHT)
+fun NoirLightDispatchPreview() {
+    DispatchShellPreviewContent(LiquidThemeId.NOIR, AppearanceMode.LIGHT)
 }
 
 @Preview(name = "3. Logbook Bento Analytics (Dark)", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 fun LogbookAnalyticsDarkPreview() {
-    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.DARK) {
         val palette = LocalLiquidPalette.current
         CockpitBackdrop {
             Column(
@@ -341,27 +341,27 @@ fun LogbookAnalyticsDarkPreview() {
     }
 }
 
-@Preview(name = "4. Warm Themes Palette Gallery", showBackground = true, widthDp = 390, heightDp = 760)
+@Preview(name = "4. Seat 31F Themes Palette Gallery", showBackground = true, widthDp = 390, heightDp = 760)
 @Composable
-fun WarmThemesGalleryPreview() {
+fun Seat31FThemesGalleryPreview() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF101319))
+            .background(Color(0xFF090B0F))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "4 Warm Liquid Glass Themes × Dark & Light",
+            text = "4 Seat 31F Liquid Glass Themes × Dark & Light",
             color = Color(0xFFFAF7F4),
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
         )
         listOf(
-            LiquidThemeId.HORIZON to "暖曦 Horizon (Logo)",
-            LiquidThemeId.OBSIDIAN to "暖曜 Obsidian",
-            LiquidThemeId.SAGE to "暖苔 Sage",
-            LiquidThemeId.AMBER to "暖珀 Amber"
+            LiquidThemeId.NOIR to "曜石 31F Noir (Logo)",
+            LiquidThemeId.HORIZON to "晴空 Horizon",
+            LiquidThemeId.TITANIUM to "鈦銀 Titanium",
+            LiquidThemeId.BLUE_HOUR to "暮紫 Blue Hour"
         ).forEach { (id, title) ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
