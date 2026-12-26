@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -45,9 +46,13 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +71,10 @@ import com.example.ui.MainTab
 import com.example.ui.components.Seat31FLaunchOverlay
 import com.example.ui.components.Seat31FLogoMark
 import com.example.ui.components.Seat31FWordmark
+import com.example.ui.components.isSystemAnimatorDisabled
+import com.example.ui.components.mainContentExitAlpha
+import com.example.ui.components.mainContentExitTranslationY
+import com.example.ui.components.topBarLogoHandoffAlpha
 import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.DispatchScreen
 import com.example.ui.screens.ExploreHubScreen
@@ -104,6 +113,9 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
         val palette = LocalLiquidPalette.current
         val snackbarHostState = remember { SnackbarHostState() }
         var showLaunchSplash by remember { mutableStateOf(true) }
+        val isReducedMotion = remember(context) { isSystemAnimatorDisabled(context) }
+        val launchExitProgress = remember { Animatable(0f) }
+        var topBarLogoBounds by remember { mutableStateOf<Rect?>(null) }
 
         // Keep system status/navigation bar icon contrast strictly matched to Dark/Light mode
         SideEffect {
@@ -182,6 +194,9 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
         CockpitBackdrop {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Entire app chrome (top bar, settings content, floating dock) blurs uniformly edge-to-edge.
+                // Keep FocusTopBar at its true resting Y so boundsInRoot() is pixel-exact for Exit A hero flight,
+                // while main content & floating dock rise smoothly via GPU graphicsLayer.
+                val launchShiftPx = with(LocalDensity.current) { 24.dp.toPx() }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -197,13 +212,36 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         FocusTopBar(
                             ui = ui,
-                            onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) }
+                            onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) },
+                            onBrandLogoPositioned = { topBarLogoBounds = it },
+                            brandLogoAlphaProvider = {
+                                topBarLogoHandoffAlpha(
+                                    isLaunchActive = showLaunchSplash,
+                                    exitProgress = launchExitProgress.value,
+                                    hasTargetBounds = topBarLogoBounds != null,
+                                    isReducedMotion = isReducedMotion
+                                )
+                            },
+                            chromeAlphaProvider = {
+                                if (showLaunchSplash) mainContentExitAlpha(launchExitProgress.value, isReducedMotion) else 1f
+                            }
                         )
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .then(
+                                    if (showLaunchSplash) {
+                                        Modifier.graphicsLayer {
+                                            val p = launchExitProgress.value
+                                            alpha = mainContentExitAlpha(p, isReducedMotion)
+                                            translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentAlignment = Alignment.TopCenter
                         ) {
                             if (ui.isLoadingDb) {
@@ -276,7 +314,18 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
                                 .navigationBarsPadding()
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                .then(
+                                    if (showLaunchSplash) {
+                                        Modifier.graphicsLayer {
+                                            val p = launchExitProgress.value
+                                            alpha = mainContentExitAlpha(p, isReducedMotion)
+                                            translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -390,13 +439,13 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                     }
                 }
 
-                // Pure-geometry ~1.45s native launch overlay (continues seamlessly from #0D0F14 system splash)
-                AnimatedVisibility(
-                    visible = showLaunchSplash,
-                    exit = fadeOut(tween(300))
-                ) {
+                // Native 60fps Mode 2 × Exit A launch overlay (unmounts completely after handoff)
+                if (showLaunchSplash) {
                     Seat31FLaunchOverlay(
                         isLoadingDb = ui.isLoadingDb,
+                        targetIconBoundsProvider = { topBarLogoBounds },
+                        exitProgressAnimatable = launchExitProgress,
+                        isReducedMotion = isReducedMotion,
                         onAnimationFinished = { showLaunchSplash = false }
                     )
                 }
@@ -408,7 +457,10 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
 @Composable
 private fun FocusTopBar(
     ui: FocusFlightUiState,
-    onBrandTap: () -> Unit
+    onBrandTap: () -> Unit,
+    onBrandLogoPositioned: (Rect) -> Unit = {},
+    brandLogoAlphaProvider: () -> Float = { 1f },
+    chromeAlphaProvider: () -> Float = { 1f }
 ) {
     val palette = LocalLiquidPalette.current
     var utcClock by remember { mutableStateOf(formatUtcNow()) }
@@ -439,8 +491,23 @@ private fun FocusTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Seat31FLogoMark(size = 32.dp)
-            Seat31FWordmark(fontSize = 17.sp)
+            Seat31FLogoMark(
+                size = 32.dp,
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        val bounds = coords.boundsInRoot()
+                        if (bounds.width > 0f && bounds.height > 0f) {
+                            onBrandLogoPositioned(bounds)
+                        }
+                    }
+                    .graphicsLayer {
+                        alpha = brandLogoAlphaProvider()
+                    }
+            )
+            Seat31FWordmark(
+                fontSize = 17.sp,
+                modifier = Modifier.graphicsLayer { alpha = chromeAlphaProvider() }
+            )
         }
 
         // Dynamic-Island live flight pill when flying, else clean current station + Zulu clock
@@ -448,6 +515,7 @@ private fun FocusTopBar(
         if (af != null) {
             Row(
                 modifier = Modifier
+                    .graphicsLayer { alpha = chromeAlphaProvider() }
                     .clip(CircleShape)
                     .background(palette.dockGlass)
                     .border(0.75.dp, palette.glassRimStart, CircleShape)
@@ -475,6 +543,7 @@ private fun FocusTopBar(
             }
         } else {
             Row(
+                modifier = Modifier.graphicsLayer { alpha = chromeAlphaProvider() },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {

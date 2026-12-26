@@ -46,8 +46,11 @@ class LocalPersistenceAndI18nTest {
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_foreground))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_background))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_monochrome))
+        assertNotNull(context.getDrawable(R.drawable.ic_enting_studio_mark))
+        assertNotNull(context.getDrawable(R.drawable.ic_enting_studio_mark_accent))
         assertEquals("關於 Seat 31F", Strings.t(AppLang.ZH_HANT, "settings.aboutRow"))
         assertEquals("About Seat 31F", Strings.t(AppLang.EN, "settings.aboutRow"))
+        assertEquals("31F", PilotAccount().defaultSeat)
 
         val airlineDrawables = listOf(
             R.drawable.ic_airline_br,

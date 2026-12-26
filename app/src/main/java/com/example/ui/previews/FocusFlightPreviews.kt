@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.IosLiquidFloatingTabBar
@@ -86,14 +87,13 @@ private fun PreviewSectionTitle(kicker: String, title: String, trailing: String?
 private fun Seat31FLaunchPreview() {
     FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
         Seat31FLaunchCanvasContent(
-            dotScale = 1f,
-            dashProgress = 1f,
-            frameProgress = 1f,
-            chevronProgress = 1f,
-            chevronOffset = 0f,
-            wordmarkAlpha = 1f,
-            wordmarkShift = 0f,
-            studioAlpha = 1f
+            elapsedSecProvider = { 1.15f },
+            exitProgressProvider = { 0f },
+            isExitingProvider = { false },
+            isWaitingForDbProvider = { false },
+            targetIconBoundsProvider = { null },
+            rootSize = IntSize(1080, 2340),
+            isReducedMotion = false
         )
     }
 }

@@ -23,13 +23,14 @@
 1. **系統圓形醜圖示**：Android 12+ 系統 Splash 會將 `ic_launcher_foreground.xml` 裁成圓形，現有前景塞了整張花俏漸層圖導致顯示突兀。
 2. **1–2 秒通用轉圈**：`MainActivity.kt` 在 `ui.isLoadingDb` 讀取離線 58,666 條航線資料期間顯示預設 `CircularProgressIndicator`（`載入航圖資料…`）。
 
-### 升級目標（取代系統醜圓形＋轉圈）
+### 升級目標（已定案：Mode 2 × Exit A）
 1. **Adaptive Icon 與系統 Splash 統一**：
-   - 背景改為純色 `#0D0F14`，前景改為純向量 V1 三元素（不帶漸層方框），並設定 `windowSplashScreenBackground = #0D0F14`，消除突兀圓形邊界。
+   - 背景改為純色 `#0D0F14`，前景改為純向量 Option C 舷窗（不帶漸層方框），並設定 `windowSplashScreenBackground = #0D0F14`，消除突兀圓形邊界。
    - 同步更新 App 頂部欄圖示與 Monochrome 單色圖示。
-2. **原生 Jetpack Compose 1.5 秒純動態載入頁**：
-   - 延續 `ENTING STUDIO` v3「**純幾何動作、無音效、無波紋圈、無殘留白光**」原則。
-   - 利用 `ui.isLoadingDb` 載入航圖的 1–2 秒自然播放：蜜桃圓點與短線定位 → 舷窗框線俐落描繪 → `∧` 箭翼向上爬升鎖定 → 底部靜靜顯示 `ENTING STUDIO` 署名 → 資料就緒後平滑淡入主畫面。
+2. **原生 Jetpack Compose 啟動體驗（Mode 2 無縫微動 × Exit A 飛入左上角歸位）**：
+   - **開場（Mode 2）**：無縫接棒系統純黑底上的靜態 Option C（零閃爍）→ `∧` 輕快上揚一次回落巡航定格、蜜桃 `F` 點微彈亮 → `SEAT | 31F`（`Barlow`＋蜜桃細豎線）與底部低調 `ENTING STUDIO` 浮現。
+   - **等待期（取代轉圈圈）**：若較慢手機讀檔超過最小動畫時間，僅讓唯一蜜桃 `F` 圓點極克制微呼吸待命，絕不顯示 `CircularProgressIndicator`。
+   - **進場轉場（Exit A）**：待 `ui.isLoadingDb == false` 且 CPU 釋放後觸發——文字退場，Option C Logo 以純 GPU `Modifier.graphicsLayer` 平滑縮小飛入 App 頂部欄左上角定位，同時主畫面卡片分層上浮就位；無音效、無波紋圈、無光暈、無 `Modifier.blur` 重耗特效，並支援系統關閉動畫時自動降級為 180ms 淡入。
 
 ---
 

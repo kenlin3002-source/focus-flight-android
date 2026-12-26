@@ -114,7 +114,7 @@ focus-flight-android/
 - [x] **Sunset Paper-Plane App Icon & v3.2.1**（`d2ddca0`）：全套 Adaptive / Monochrome 圖示與 `versionCode = 2`。
 - [x] **Enting Studio 關於頁改版**（PR #2 / `d7ce722`）：向量標誌、3D 傾斜卡片、Edge-to-Edge 真高斯毛玻璃遮罩。
 - [x] **核心引擎邊界健檢、31 個測試與 CI 自動化**（PR #3 / `fa6a5c6`）：`AviationEngine` / `AnalyticsEngine` / `AviationModels` 加固與 CI 自動跑單元測試。
-- [x] **Seat 31F 品牌升級與原生啟動體驗**（Issue #6）：全面替換為 `SEAT | 31F` Barlow 標準字、Option C 極簡舷窗純向量 Icon（Adaptive + Monochrome + 全密度 Mipmap）、Android 12+ `#0D0F14` 無邊界系統 Splash 與 1.45 秒 Compose 純幾何載入動畫。
+- [x] **Seat 31F 品牌升級與 Mode 2 × Exit A 原生啟動體驗**（Issues #5 / #6 / #7）：全面替換為 `SEAT | 31F` Barlow 標準字、預設座位 `31F`、Option C 極簡舷窗純向量 Icon（Adaptive + Monochrome + 全密度 Mipmap）、Android 12+ `#0D0F14` 無邊界系統 Splash，以及純 GPU `graphicsLayer` 60fps「原位巡航微動 → 慢機 F 點呼吸 → 縮小飛入頂部欄歸位」轉場（含無障礙降級）。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
 - [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。
