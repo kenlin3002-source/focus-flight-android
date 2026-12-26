@@ -654,12 +654,22 @@ fun LiquidGlassFatSlider(
                 }
             }
 
+            val fillGradient = if (animatedFraction > 0.5f) {
+                listOf(
+                    startCol.copy(alpha = 0.92f),
+                    midCol.copy(alpha = 0.96f),
+                    activeTipColor
+                )
+            } else {
+                listOf(
+                    startCol.copy(alpha = 0.92f),
+                    activeTipColor
+                )
+            }
+
             drawRoundRect(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        startCol.copy(alpha = 0.86f),
-                        activeTipColor.copy(alpha = 0.98f)
-                    ),
+                    colors = fillGradient,
                     startX = pad,
                     endX = pad + fillW
                 ),
@@ -704,7 +714,7 @@ fun LiquidGlassFatSlider(
                     Text(
                         text = leadingLabel.orEmpty(),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.accentOnFill.copy(alpha = 0.92f)
+                        color = palette.sliderInk.copy(alpha = 0.92f)
                     )
                 } else {
                     Spacer(Modifier.width(1.dp))
@@ -712,7 +722,7 @@ fun LiquidGlassFatSlider(
                 Text(
                     text = trailingLabel.orEmpty(),
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
-                    color = if (animatedFraction > 0.80f) palette.accentOnFill else palette.textPrimary
+                    color = if (animatedFraction > 0.80f) palette.sliderInk else palette.textPrimary
                 )
             }
         }

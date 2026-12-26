@@ -355,7 +355,7 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                         .clip(CircleShape)
                                         .background(
                                             Brush.linearGradient(
-                                                listOf(palette.accent, palette.accentSecondary)
+                                                listOf(palette.fabStart, palette.fabMid, palette.fabEnd)
                                             )
                                         )
                                         .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape)
@@ -366,7 +366,7 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     Icon(
                                         imageVector = Icons.Rounded.ConfirmationNumber,
                                         contentDescription = Strings.t(ui.lang, "dispatch.preview.cta"),
-                                        tint = palette.accentOnFill,
+                                        tint = palette.fabInk,
                                         modifier = Modifier.size(23.dp)
                                     )
                                 }

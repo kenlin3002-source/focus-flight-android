@@ -470,16 +470,24 @@ private fun ProvitFocusScoreCard(
         Strings.t(lang, "logbook.kpi.scoreNone")
     }
 
+    val cardShape = RoundedCornerShape(26.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(cardShape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(palette.heroCardStart, palette.heroCardMid, palette.heroCardEnd),
                     start = Offset(0f, 0f),
                     end = Offset(900f, 450f)
                 )
+            )
+            .then(
+                if (palette.heroCardBorder != Color.Transparent) {
+                    Modifier.border(0.85.dp, palette.heroCardBorder, cardShape)
+                } else {
+                    Modifier
+                }
             )
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
@@ -497,13 +505,13 @@ private fun ProvitFocusScoreCard(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(ink)
+                        .background(palette.heroCardBadgeBg)
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = if (avgScore != null) "$avgScore / 100" else "-- / 100",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
-                        color = Color(0xFFFAF8F4)
+                        color = palette.heroCardBadgeInk
                     )
                 }
             }
@@ -528,6 +536,7 @@ private fun ProvitFocusScoreCard(
                 }
             }
 
+            val barPeakColor = if (palette.isDark && palette.heroCardBorder != Color.Transparent) palette.accent else ink
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -542,8 +551,8 @@ private fun ProvitFocusScoreCard(
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    isPeak -> ink
-                                    isLit -> ink.copy(alpha = 0.48f)
+                                    isPeak -> barPeakColor
+                                    isLit -> barPeakColor.copy(alpha = 0.48f)
                                     else -> ink.copy(alpha = 0.16f)
                                 }
                             )

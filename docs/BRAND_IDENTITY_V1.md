@@ -43,3 +43,16 @@
   - 色彩克制原則：文字本身不塗彩色，把視覺主焦點留給 Logo 裡唯一的蜜桃 `F` 靠窗圓點。
 - **命名故事**：取自 **Airbus A320 經典最後一排右側靠窗位 `31F`**——背後無人打擾、貼近機窗與地平線，是最安靜的專注避風港；字母 `F` 同時呼應 Focus / Flight，也與 App 既有 `31F` 座位選項一致。
 - **工程邊界（重要）**：實裝更名時**僅更改顯示名稱**（`strings.xml`、`Strings.kt`、商店上架名稱與 UI 抬頭），**絕對保留 `applicationId = "com.aistudio.focusflight.kxfqzm"`** 與 Firebase／Firestore 設定，確保登入、雲端同步與既有安裝完全不受影響。
+
+---
+
+## 4. 四套主題色票定案（對應 GitHub Issue #12）
+
+全面淘汰舊 `Sage`（濁綠）與 `Amber`（咖啡棕），改為 4 套高對比純淨深淺雙模式主題，並保留既有柔和漸層圓形票卡按鈕（互動預覽：`D:\vibecoding-md\Focus-Flight\seat_31f_theme_lab.html`）：
+
+| 順序 | Enum / ID | 繁中 / EN | Dark 主基調 & 強調色 | Light 主基調 & 強調色 | 舊 ID 遷移 |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| **1（預設）** | `NOIR` (`"noir"`) | `曜石` / `31F Noir`（`Logo`） | `#090B0F → #11141B` · `#F2AD84` | `#F8F5F1 → #EEE9E2` · `#C96D3B` | `"obsidian"`, `null` |
+| **2** | `HORIZON` (`"horizon"`) | `晴空` / `Horizon` | `#0B1018 → #141821` · `#6CC6DC` / `#F2AD84` | `#F5F7FA → #EAF0F4` · `#2386A3` | `"prism"` |
+| **3** | `TITANIUM` (`"titanium"`) | `鈦銀` / `Titanium` | `#090A0C → #13161B` · `#DCE3EE` / `#8FA5C2` | `#F5F6F8 → #E9ECF1` · `#465872` | `"sage"`, `"aurora"` |
+| **4** | `BLUE_HOUR` (`"blue_hour"`) | `暮紫` / `Blue Hour` | `#090A12 → #151423` · `#B8ADF2` / `#E8B7AE` | `#F6F5FA → #ECEAF3` · `#695CB5` | `"twilight"`, `"amber"`, `"sandstone"` |

@@ -10,7 +10,7 @@ import androidx.compose.runtime.remember
 
 @Composable
 fun FocusFlightTheme(
-    themeId: LiquidThemeId = LiquidThemeId.HORIZON,
+    themeId: LiquidThemeId = LiquidThemeId.NOIR,
     appearanceMode: AppearanceMode = AppearanceMode.SYSTEM,
     content: @Composable () -> Unit
 ) {

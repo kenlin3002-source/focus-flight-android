@@ -79,12 +79,12 @@ focus-flight-android/
 
 ## 4. 視覺設計系統（iOS 26 Liquid Glass）
 
-- **4 套暖色雙模式主題（`LiquidThemeId` × `AppearanceMode`：`SYSTEM / DARK / LIGHT`）**：
-  1. **`HORIZON`（預設）**：Warmed Logo Sunset（Peach `#F2AD84` + Sky `#5EC0D6`）
-  2. **`OBSIDIAN`**：Warm Stone Charcoal & Champagne Gold
-  3. **`SAGE`**：Warm Moss Eucalyptus & Sunlit Linen
-  4. **`AMBER`**：Deep Espresso Noir & Golden Sunset Apricot
-  - 內建舊版 ID（`aurora`、`prism`、`twilight`、`sandstone`）相容遷移。
+- **4 套 Seat 31F 雙模式主題（`LiquidThemeId` × `AppearanceMode`：`SYSTEM / DARK / LIGHT`）**：
+  1. **`NOIR`（預設 · `Logo`）**：31F Noir（曜石）— OLED 曜石黑 `#0D0F14`＋暖白 `#FAF7F4`＋單點蜜桃 `#F2AD84`；淺色為柔和暖白紙感＋香檳蜜桃粉彩玻璃
+  2. **`HORIZON`**：Horizon（晴空）— 清透晴空青 `#6CC6DC` × 日落蜜桃 `#F2AD84`
+  3. **`TITANIUM`**：Titanium（鈦銀）— 航太石墨黑 / 拉絲銀鋁光澤
+  4. **`BLUE_HOUR`**：Blue Hour（暮紫）— 午夜雲端藍調時刻＋低飽和霧紫銀
+  - 內建舊版 ID（`obsidian` → `NOIR`、`prism` → `HORIZON`、`sage` / `aurora` → `TITANIUM`、`twilight` / `amber` / `sandstone` → `BLUE_HOUR`）無痛遷移，並保留柔和漸層圓形票卡按鈕。
 - **視覺規範**：大圓角通透玻璃層次、流體懸浮膠囊底部導覽列、Bento 數據卡片節奏、單色線條專注標籤圖示（不混用系統彩色 Emoji）、關於頁 Edge-to-Edge 高斯毛玻璃背景與 3D 傾斜卡片。
 
 ---
@@ -115,6 +115,7 @@ focus-flight-android/
 - [x] **Enting Studio 關於頁改版**（PR #2 / `d7ce722`）：向量標誌、3D 傾斜卡片、Edge-to-Edge 真高斯毛玻璃遮罩。
 - [x] **核心引擎邊界健檢、31 個測試與 CI 自動化**（PR #3 / `fa6a5c6`）：`AviationEngine` / `AnalyticsEngine` / `AviationModels` 加固與 CI 自動跑單元測試。
 - [x] **Seat 31F 品牌升級與 Mode 2 × Exit A 原生啟動體驗**（Issues #5 / #6 / #7）：全面替換為 `SEAT | 31F` Barlow 標準字、預設座位 `31F`、Option C 極簡舷窗純向量 Icon（Adaptive + Monochrome + 全密度 Mipmap）、Android 12+ `#0D0F14` 無邊界系統 Splash，以及純 GPU `graphicsLayer` 60fps「原位巡航微動 → 慢機 F 點呼吸 → 縮小飛入頂部欄歸位」轉場（含無障礙降級）。
+- [x] **4 套 Seat 31F 高級深淺主題重構**（Issue #12）：全面替換為 `31F Noir（預設 · Logo）`、`Horizon`、`Titanium`、`Blue Hour` 四套高對比深淺雙模式色票，修復淺色模式黑塊與滑桿過渡色、保留柔和漸層圓形票卡按鈕並完整相容舊版主題 ID 遷移。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
 - [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。
