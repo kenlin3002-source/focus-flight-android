@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="512" height="512">
+  <rect width="200" height="200" fill="#0D0F14"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Minimalist cabin window frame (Option C Locked) -->
+    <rect x="48" y="32" width="104" height="136" rx="38" stroke="#FAF7F4" stroke-width="11"/>
+    <!-- Ascending flight chevron -->
+    <path d="M 76 104 L 100 66 L 124 104" stroke="#FAF7F4" stroke-width="11"/>
+    <!-- Subtle white dash (D/E seats) + surgical sunset-peach window seat dot (Seat 31F) -->
+    <path d="M 72 134 L 105 134" stroke="#FAF7F4" stroke-opacity="0.32" stroke-width="11"/>
+    <circle cx="127" cy="134" r="6.5" fill="#F2AD84" stroke="none"/>
+  </g>
+</svg>

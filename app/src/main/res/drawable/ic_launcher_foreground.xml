@@ -1,8 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="108dp"
-        android:height="108dp"
-        android:drawable="@drawable/focus_flight_adaptive_full"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="300"
+    android:viewportHeight="300">
+    <!-- Exact 200x200 Option C brand mark centered inside 72dp adaptive safe zone -->
+    <group
+        android:translateX="50"
+        android:translateY="50">
+        <!-- Minimalist cabin window frame -->
+        <path
+            android:pathData="M48,70 A38,38 0 0,1 86,32 L114,32 A38,38 0 0,1 152,70 L152,130 A38,38 0 0,1 114,168 L86,168 A38,38 0 0,1 48,130 Z"
+            android:strokeWidth="11"
+            android:strokeColor="#FAF7F4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- Ascending flight chevron -->
+        <path
+            android:pathData="M76,104 L100,66 L124,104"
+            android:strokeWidth="11"
+            android:strokeColor="#FAF7F4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- Subtle D/E seats dash -->
+        <path
+            android:pathData="M72,134 L105,134"
+            android:strokeWidth="11"
+            android:strokeColor="#FAF7F4"
+            android:strokeAlpha="0.32"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- Signature sunset-peach window seat dot (Seat 31F) -->
+        <path
+            android:pathData="M127,127.5 A6.5,6.5 0 1,0 127,140.5 A6.5,6.5 0 1,0 127,127.5 Z"
+            android:fillColor="#F2AD84" />
+    </group>
+</vector>

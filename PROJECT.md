@@ -1,6 +1,6 @@
-# Focus Flight Android — 專案架構與規格書（`PROJECT.md`）
+# Seat 31F (Focus Flight Android) — 專案架構與規格書（`PROJECT.md`）
 
-> 本文件為 **Focus Flight Android** 的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
+> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
 
 ---
 
@@ -8,7 +8,7 @@
 
 | 項目 | 規格 |
 | :--- | :--- |
-| **App 名稱** | Focus Flight |
+| **App 品牌名稱** | Seat 31F（標準字：`SEAT \| 31F`，母品牌 `ENTING STUDIO`） |
 | **Package / Application ID** | `com.aistudio.focusflight.kxfqzm`（無 `google-services.json` 時 debug 自動附加 `.preview`） |
 | **目前版本** | `versionName = "3.2.1"` / `versionCode = 2` |
 | **Android SDK** | `minSdk = 26`、`compileSdk = 36`、`targetSdk = 36` |
@@ -30,6 +30,9 @@ focus-flight-android/
 ├── README.md                        # 對外專案簡介與快速指令
 ├── PROJECT.md                       # 本文件：架構、設計系統、資料規格與演進紀錄
 ├── GEMINI.md                        # AI 協作鐵律與 Issue → Branch → PR 流程
+├── docs/
+│   ├── BRAND_IDENTITY_V1.md         # Seat 31F 品牌三要素、Option C Logo 與啟動動畫規格
+│   └── assets/app_logo_v1.svg       # Option C 極簡舷窗向量原檔
 ├── .github/workflows/ci.yml         # Android CI（assembleDebug + testDebugUnitTest）
 ├── firebase.json / firestore.rules  # Firebase / Firestore 安全規則與設定
 └── app/
@@ -37,7 +40,7 @@ focus-flight-android/
     └── src/
         ├── main/
         │   ├── assets/              # 離線航空資料庫、機型側視圖、航空 Logo
-        │   ├── res/                 # Sunset Paper-Plane Icon、字型、Enting Studio 向量標誌
+        │   ├── res/                 # Option C 舷窗向量 Icon、Barlow/Inter/JetBrains Mono 字型、Enting Studio 向量標誌
         │   └── java/com/example/    # 原生 Kotlin + Compose 原始碼
         └── test/java/com/example/   # 31 個 JVM + Robolectric 自動化單元測試
 ```
@@ -56,9 +59,9 @@ focus-flight-android/
 | **雲端同步** | `data/CloudSyncRepository.kt` | `GoogleAuthHelper`＋ Firestore `users/{uid}` 與 `users/{uid}/flights` 雙向同步 |
 | **音效引擎** | `audio/CabinAudioEngine.kt` | 原生 `AudioTrack` 座艙白噪音與 HI-LO 安全帶提示音 |
 | **多語系** | `i18n/Strings.kt` | 繁體中文（`ZH_HANT`）與英文（`EN`）即時切換字典 |
-| **設計系統** | `ui/theme/Color.kt`, `Theme.kt`, `IosComponents.kt`, `Type.kt` | iOS 26 Liquid Glass 元件、4 套暖色深淺主題、Inter + JetBrains Mono 字型系統 |
+| **設計系統** | `ui/theme/Color.kt`, `Theme.kt`, `IosComponents.kt`, `Type.kt` | iOS 26 Liquid Glass 元件、4 套暖色深淺主題、Barlow + Inter + JetBrains Mono 字型系統 |
 | **主要畫面** | `ui/screens/DispatchScreen.kt`, `CockpitScreen.kt`, `LogbookScreen.kt`, `ExploreHubScreen.kt`, `ExploreSettingsSubView.kt` | 航班規劃、1:1 座艙、飛行日誌分析、航空館／設定／Enting Studio 關於頁 |
-| **視覺元件** | `ui/components/RadarMapCanvas.kt`, `Globe3DCanvas.kt`, `AnalyticsCharts.kt`, `BoardingPassSheet.kt`, `AviationBadges.kt` | Canvas 雷達圖、3D 正交地球儀、統計圖表、電子登機證、單色標籤向量圖示 |
+| **視覺元件** | `ui/components/Seat31FBrand.kt`, `RadarMapCanvas.kt`, `Globe3DCanvas.kt`, `AnalyticsCharts.kt`, `BoardingPassSheet.kt`, `AviationBadges.kt` | Seat 31F 品牌鎖定／原生動態啟動頁、Canvas 雷達圖、3D 正交地球儀、統計圖表、電子登機證、單色標籤向量圖示 |
 | **開發預覽** | `ui/previews/FocusFlightPreviews.kt` | Compose `@Preview` 集合，支援側邊面板即時檢視 UI |
 
 ---
@@ -69,8 +72,8 @@ focus-flight-android/
   - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（28 機型）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
 - **圖資與字型**：
   - `assets/aircraft/`（17 張去背機型側視圖 PNG）、`assets/logos/`（15 個透明航空 Logo PNG）。
-  - `res/font/`：`Inter` 與 `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
-  - `res/drawable/` & `res/mipmap-*/`：Sunset Paper-Plane App Icon（Adaptive + Monochrome + 全密度 Mipmap）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
+  - `res/font/`：`Barlow`（Regular / SemiBold，品牌標準字）與 `Inter` / `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
+  - `res/drawable/` & `res/mipmap-*/`：Seat 31F Option C 極簡舷窗向量圖示（`ic_seat31f_mark.xml`、純向量 Adaptive Foreground / Monochrome + 全密度 Mipmap + Android 12+ `#0D0F14` 系統 Splash）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
 
 ---
 
@@ -111,6 +114,7 @@ focus-flight-android/
 - [x] **Sunset Paper-Plane App Icon & v3.2.1**（`d2ddca0`）：全套 Adaptive / Monochrome 圖示與 `versionCode = 2`。
 - [x] **Enting Studio 關於頁改版**（PR #2 / `d7ce722`）：向量標誌、3D 傾斜卡片、Edge-to-Edge 真高斯毛玻璃遮罩。
 - [x] **核心引擎邊界健檢、31 個測試與 CI 自動化**（PR #3 / `fa6a5c6`）：`AviationEngine` / `AnalyticsEngine` / `AviationModels` 加固與 CI 自動跑單元測試。
+- [x] **Seat 31F 品牌升級與 Mode 2 × Exit A 原生啟動體驗**（Issues #5 / #6 / #7）：全面替換為 `SEAT | 31F` Barlow 標準字、預設座位 `31F`、Option C 極簡舷窗純向量 Icon（Adaptive + Monochrome + 全密度 Mipmap）、Android 12+ `#0D0F14` 無邊界系統 Splash，以及純 GPU `graphicsLayer` 60fps「原位巡航微動 → 慢機 F 點呼吸 → 縮小飛入頂部欄歸位」轉場（含無障礙降級）。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
 - [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。

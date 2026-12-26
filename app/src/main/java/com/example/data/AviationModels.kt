@@ -325,7 +325,7 @@ data class PilotAccount(
     val avatarColor: String = "#F2AD84",
     val currentAirport: String = "TPE",
     val locationLocked: Boolean = false,
-    val defaultSeat: String = "12A",
+    val defaultSeat: String = "31F",
     val defaultCabin: String = "ECONOMY",
     val autoCabinAudio: Boolean = true,
     val chimeEnabled: Boolean = true,

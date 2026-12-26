@@ -22,6 +22,11 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
 )
 
+val BarlowFontFamily = FontFamily(
+    Font(R.font.barlow_regular, FontWeight.Normal),
+    Font(R.font.barlow_semibold, FontWeight.SemiBold)
+)
+
 val MonoFont = JetBrainsMonoFamily
 
 val FocusTypography = Typography(

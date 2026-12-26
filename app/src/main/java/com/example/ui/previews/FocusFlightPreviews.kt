@@ -1,6 +1,5 @@
 package com.example.ui.previews
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -21,14 +20,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.IosLiquidFloatingTabBar
-import com.example.R
 import com.example.data.*
 import com.example.i18n.AppLang
 import com.example.ui.MainTab
@@ -85,6 +82,22 @@ private fun PreviewSectionTitle(kicker: String, title: String, trailing: String?
     }
 }
 
+@Preview(name = "Seat 31F Launch Screen", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun Seat31FLaunchPreview() {
+    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+        Seat31FLaunchCanvasContent(
+            elapsedSecProvider = { 1.15f },
+            exitProgressProvider = { 0f },
+            isExitingProvider = { false },
+            isWaitingForDbProvider = { false },
+            targetIconBoundsProvider = { null },
+            rootSize = IntSize(1080, 2340),
+            isReducedMotion = false
+        )
+    }
+}
+
 @Composable
 private fun DispatchShellPreviewContent(themeId: LiquidThemeId, appearanceMode: AppearanceMode) {
     FocusFlightTheme(themeId = themeId, appearanceMode = appearanceMode) {
@@ -108,17 +121,8 @@ private fun DispatchShellPreviewContent(themeId: LiquidThemeId, appearanceMode: 
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.focus_flight_icon),
-                                contentDescription = "Focus Flight",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = "Focus Flight",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary
-                            )
+                            Seat31FLogoMark(size = 32.dp)
+                            Seat31FWordmark(fontSize = 17.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             IosBadgePill(

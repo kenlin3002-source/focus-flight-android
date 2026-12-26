@@ -41,12 +41,16 @@ class LocalPersistenceAndI18nTest {
 
     @Test
     fun `app identity resources, clean icons, airline vector logos, and 4 warm Dark-Light Liquid Glass themes exist`() {
-        assertEquals("Focus Flight", context.getString(R.string.app_name))
-        assertNotNull(context.getDrawable(R.drawable.focus_flight_icon))
-        assertNotNull(context.getDrawable(R.drawable.focus_flight_adaptive_full))
-        assertNotNull(context.getDrawable(R.drawable.ic_launcher_monochrome_png))
+        assertEquals("Seat 31F", context.getString(R.string.app_name))
+        assertNotNull(context.getDrawable(R.drawable.ic_seat31f_mark))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_foreground))
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_background))
+        assertNotNull(context.getDrawable(R.drawable.ic_launcher_monochrome))
+        assertNotNull(context.getDrawable(R.drawable.ic_enting_studio_mark))
+        assertNotNull(context.getDrawable(R.drawable.ic_enting_studio_mark_accent))
+        assertEquals("關於 Seat 31F", Strings.t(AppLang.ZH_HANT, "settings.aboutRow"))
+        assertEquals("About Seat 31F", Strings.t(AppLang.EN, "settings.aboutRow"))
+        assertEquals("31F", PilotAccount().defaultSeat)
 
         val airlineDrawables = listOf(
             R.drawable.ic_airline_br,
