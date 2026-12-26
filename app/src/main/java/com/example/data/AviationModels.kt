@@ -3,6 +3,7 @@ package com.example.data
 import com.example.i18n.AppLang
 import kotlinx.serialization.Serializable
 
+@Serializable
 data class Airport(
     val iata: String,
     val name: String,
@@ -51,6 +52,7 @@ data class Airport(
     }
 }
 
+@Serializable
 data class Airline(
     val iata: String,
     val icao: String,
@@ -70,6 +72,7 @@ data class Airline(
         if (lang == AppLang.EN) name else zh.ifBlank { name }
 }
 
+@Serializable
 data class Aircraft(
     val code: String,
     val name: String,
@@ -137,6 +140,7 @@ data class ScheduleSlot(
     val isReal: Boolean
 )
 
+@Serializable
 data class Waypoint(
     val ident: String,
     val name: String,
@@ -160,6 +164,7 @@ data class PublishedAirway(
     val waypoints: List<Waypoint>
 )
 
+@Serializable
 data class AirwayCorridor(
     val id: String,
     val code: String,
@@ -234,6 +239,7 @@ enum class FlightPhase(
     fun label(lang: AppLang): String = if (lang == AppLang.EN) en else zh
 }
 
+@Serializable
 data class PhaseTimeline(
     val boardingEnd: Int,
     val taxiOutEnd: Int,
@@ -263,6 +269,7 @@ data class Telemetry(
     val distToNextKm: Int = 0
 )
 
+@Serializable
 data class FlightPlan(
     val origin: Airport,
     val dest: Airport,

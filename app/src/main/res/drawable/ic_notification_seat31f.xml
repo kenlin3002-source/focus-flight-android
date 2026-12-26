@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <!-- Monochrome Seat 31F window mark for Android status bar / ongoing notification -->
+    <path
+        android:pathData="M48,70 A38,38 0 0,1 86,32 L114,32 A38,38 0 0,1 152,70 L152,130 A38,38 0 0,1 114,168 L86,168 A38,38 0 0,1 48,130 Z"
+        android:strokeWidth="14"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M76,104 L100,66 L124,104"
+        android:strokeWidth="14"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M72,134 L105,134"
+        android:strokeWidth="14"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.45"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M127,126 A8,8 0 1,0 127,142 A8,8 0 1,0 127,126 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

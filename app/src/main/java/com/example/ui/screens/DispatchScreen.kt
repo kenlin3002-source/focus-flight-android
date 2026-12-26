@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,9 +55,18 @@ fun DispatchScreen(
     val d = ui.dispatch
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
+    val context = LocalContext.current
 
     var searchMode by remember { mutableStateOf<String?>(null) }
     var showResetLocConfirm by remember { mutableStateOf(false) }
+    var showNotifRationale by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Always proceed into the cockpit regardless of allow/deny — never block or crash foreground flight
+        vm.boardAndDepart()
+    }
 
     val selectedItin = d.itineraries.getOrNull(d.selectedItineraryIndex)
     val selectedLeg = selectedItin?.legs?.getOrNull(d.selectedLegIndex)
@@ -883,7 +898,65 @@ fun DispatchScreen(
             lang = lang,
             db = db,
             onDismiss = { vm.dismissBoardingPassSheet() },
-            onDepart = { vm.boardAndDepart() }
+            onDepart = {
+                val shouldRequestNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ui.hasPromptedNotificationPermission &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                if (shouldRequestNotif) {
+                    showNotifRationale = true
+                } else {
+                    vm.boardAndDepart()
+                }
+            }
+        )
+    }
+
+    // Polite Deferred Notification Permission Rationale (only before first departure on Android 13+)
+    if (showNotifRationale) {
+        AlertDialog(
+            onDismissRequest = { showNotifRationale = false },
+            containerColor = palette.sheetBg,
+            title = {
+                Text(
+                    text = Strings.t(lang, "notif.rationale.title"),
+                    color = palette.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = Strings.t(lang, "notif.rationale.body"),
+                    color = palette.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNotifRationale = false
+                        vm.markNotificationPermissionPrompted()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            vm.boardAndDepart()
+                        }
+                    }
+                ) {
+                    Text(Strings.t(lang, "notif.rationale.allow"), color = palette.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showNotifRationale = false
+                        vm.markNotificationPermissionPrompted()
+                        vm.boardAndDepart()
+                    }
+                ) {
+                    Text(Strings.t(lang, "notif.rationale.skip"), color = palette.textSecondary)
+                }
+            }
         )
     }
 }
