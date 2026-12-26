@@ -60,6 +60,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AviationEngine
@@ -106,6 +109,20 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
         factory = FocusFlightViewModel.provideFactory(context)
     )
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.onAppForegroundChanged(true)
+                Lifecycle.Event.ON_STOP -> vm.onAppForegroundChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val themeId = remember(ui.account.themeId) { LiquidThemeId.fromId(ui.account.themeId) }
     val appearanceMode = remember(ui.account.appearanceMode) { AppearanceMode.fromId(ui.account.appearanceMode) }
 
