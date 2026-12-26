@@ -54,6 +54,8 @@ import com.example.i18n.AppLang
 import com.example.i18n.Strings
 import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
+import com.example.ui.components.Seat31FLogoMark
+import com.example.ui.components.Seat31FWordmark
 import com.example.ui.theme.*
 
 @Composable
@@ -610,18 +612,9 @@ internal fun DeveloperAboutCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.focus_flight_icon),
-                contentDescription = "Focus Flight",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(64.dp)
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "Focus Flight",
-                style = MaterialTheme.typography.headlineMedium,
-                color = palette.textPrimary
-            )
+            Seat31FLogoMark(size = 68.dp)
+            Spacer(Modifier.height(16.dp))
+            Seat31FWordmark(fontSize = 22.sp)
             Spacer(Modifier.height(2.dp))
             Text(
                 text = Strings.t(lang, "about.version"),

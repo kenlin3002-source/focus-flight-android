@@ -22,7 +22,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,12 +48,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +63,9 @@ import com.example.i18n.Strings
 import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
 import com.example.ui.MainTab
+import com.example.ui.components.Seat31FLaunchOverlay
+import com.example.ui.components.Seat31FLogoMark
+import com.example.ui.components.Seat31FWordmark
 import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.DispatchScreen
 import com.example.ui.screens.ExploreHubScreen
@@ -103,16 +103,18 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
     FocusFlightTheme(themeId = themeId, appearanceMode = appearanceMode) {
         val palette = LocalLiquidPalette.current
         val snackbarHostState = remember { SnackbarHostState() }
+        var showLaunchSplash by remember { mutableStateOf(true) }
 
         // Keep system status/navigation bar icon contrast strictly matched to Dark/Light mode
         SideEffect {
+            val useDarkChrome = palette.isDark || showLaunchSplash
             activity?.enableEdgeToEdge(
-                statusBarStyle = if (palette.isDark) {
+                statusBarStyle = if (useDarkChrome) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 },
-                navigationBarStyle = if (palette.isDark) {
+                navigationBarStyle = if (useDarkChrome) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -205,18 +207,8 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                             contentAlignment = Alignment.TopCenter
                         ) {
                             if (ui.isLoadingDb) {
-                                Column(
-                                    modifier = Modifier.align(Alignment.Center),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
-                                    Text(
-                                        text = if (ui.lang == AppLang.EN) "Loading charts…" else "載入航圖資料…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.textSecondary
-                                    )
-                                }
+                                // Native Seat31FLaunchOverlay covers initial chart loading seamlessly.
+                                Spacer(modifier = Modifier.fillMaxSize())
                             } else {
                                 val constrainedModifier = Modifier
                                     .fillMaxSize()
@@ -240,7 +232,7 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                                 vm = vm,
                                                 onExportJsonClick = {
                                                     val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
-                                                    exportLauncher.launch("focus-flight-backup-$stamp.json")
+                                                    exportLauncher.launch("seat31f-backup-$stamp.json")
                                                 },
                                                 onImportMergeClick = {
                                                     pendingImportReplace = false
@@ -397,6 +389,17 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                         )
                     }
                 }
+
+                // Pure-geometry ~1.45s native launch overlay (continues seamlessly from #0D0F14 system splash)
+                AnimatedVisibility(
+                    visible = showLaunchSplash,
+                    exit = fadeOut(tween(300))
+                ) {
+                    Seat31FLaunchOverlay(
+                        isLoadingDb = ui.isLoadingDb,
+                        onAnimationFinished = { showLaunchSplash = false }
+                    )
+                }
             }
         }
     }
@@ -436,20 +439,8 @@ private fun FocusTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.focus_flight_icon),
-                contentDescription = "Focus Flight",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(32.dp)
-            )
-            Text(
-                text = "Focus Flight",
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp
-                ),
-                color = palette.textPrimary
-            )
+            Seat31FLogoMark(size = 32.dp)
+            Seat31FWordmark(fontSize = 17.sp)
         }
 
         // Dynamic-Island live flight pill when flying, else clean current station + Zulu clock

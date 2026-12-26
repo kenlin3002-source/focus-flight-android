@@ -1,6 +1,6 @@
-# Focus Flight — Native Android App (Kotlin + Jetpack Compose)
+# Seat 31F — Native Android App (Kotlin + Jetpack Compose)
 
-A real-time 1:1 aviation focus timer and flight logbook built for Android in an **iOS 26 Liquid Glass** aesthetic (`v3.2.1`).
+A real-time 1:1 aviation focus timer and flight logbook by **ENTING STUDIO**, built for Android in an **iOS 26 Liquid Glass** aesthetic (`v3.2.1`, formerly *Focus Flight*).
 
 ## Highlights
 - **Liquid Glass UI & 4 Warm Dual-Mode Palettes**: Handcrafted Dark, Light, and System-adaptive appearance modes across 4 warm palettes (**Horizon** default sunset theme, **Obsidian**, **Sage**, and **Amber**), complete with frosted floating navigation, Bento analytics cards, monochrome focus-tag iconography, and a frosted Enting Studio About modal.
@@ -21,5 +21,6 @@ A real-time 1:1 aviation focus timer and flight logbook built for Android in an 
   ```
 
 ## Documentation
+- [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md) — `SEAT | 31F` brand identity, Option C cabin-window vector logo, Barlow wordmark, and native launch experience spec.
 - [PROJECT.md](PROJECT.md) — Architecture, module map, design system, offline dataset, testing, and roadmap.
 - [GEMINI.md](GEMINI.md) — AI collaboration rules and `Issue → Branch → PR` workflow.
