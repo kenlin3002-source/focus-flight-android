@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.i18n.AppLang
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class CountryRegionGroup(val code: String, val zhLabel: String) {
     EA("EA", "東亞"),
@@ -152,6 +153,7 @@ class OnboardingGeoCatalog(
         )
 
         private val ZH_TW_LOCALE: Locale = Locale.forLanguageTag("zh-Hant-TW")
+        private val COUNTRY_ZH_CACHE: ConcurrentHashMap<String, String> = ConcurrentHashMap()
 
         /**
          * Official Taiwan Traditional Chinese naming overrides for major and frequently
@@ -367,11 +369,14 @@ class OnboardingGeoCatalog(
 
         fun resolveCountryNameZh(countryEn: String, iso: String): String {
             OFFICIAL_ZH_COUNTRY_NAMES[countryEn]?.let { return it }
-            if (iso.length == 2 && iso.all { it in 'A'..'Z' }) {
+            val normIso = iso.trim().uppercase(Locale.ROOT)
+            val cacheKey = "$countryEn|$normIso"
+            COUNTRY_ZH_CACHE[cacheKey]?.let { return it }
+            val resolved = if (normIso.length == 2 && normIso.all { it in 'A'..'Z' }) {
                 val localized = runCatching {
-                    Locale.Builder().setRegion(iso).build().getDisplayCountry(ZH_TW_LOCALE).trim()
+                    Locale.Builder().setRegion(normIso).build().getDisplayCountry(ZH_TW_LOCALE).trim()
                 }.getOrDefault("")
-                if (localized.isNotBlank() && !localized.equals(iso, ignoreCase = true)) {
+                if (localized.isNotBlank() && !localized.equals(normIso, ignoreCase = true)) {
                     val cleaned = localized
                         .replace("中國香港特別行政區", "香港")
                         .replace("中國澳門特別行政區", "澳門")
@@ -379,10 +384,11 @@ class OnboardingGeoCatalog(
                         .replace("中國大陸", "中國")
                         .replace("臺灣", "台灣")
                         .trim()
-                    if (cleaned.isNotBlank()) return cleaned
-                }
-            }
-            return countryEn
+                    cleaned.ifBlank { countryEn }
+                } else countryEn
+            } else countryEn
+            COUNTRY_ZH_CACHE.putIfAbsent(cacheKey, resolved)
+            return resolved
         }
 
         /**
