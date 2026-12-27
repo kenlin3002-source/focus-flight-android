@@ -41,12 +41,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,7 +52,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -661,7 +657,7 @@ private fun OnboardingStep2Passport(
                     modifier = Modifier.testTag("onboarding_pax_input")
                 )
 
-                // Country / Region chips (Top 8 pure official names + dashed More ▾)
+                // Country / Region chips (Top 8 pure official names + aligned More ▾)
                 OnboardingFieldLabel(Strings.t(lang, "onboarding.step2.country"))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -678,8 +674,10 @@ private fun OnboardingStep2Passport(
                             modifier = Modifier.testTag("onboarding_country_${country.iso.ifBlank { country.id }}")
                         )
                     }
-                    OnboardingDashedMoreChip(
+                    OnboardingSelectableChip(
                         label = Strings.t(lang, "onboarding.step2.more"),
+                        selected = openPopover == OnboardingPopoverKind.COUNTRY,
+                        mono = false,
                         onClick = {
                             focusManager.clearFocus()
                             onOpenPopover(OnboardingPopoverKind.COUNTRY)
@@ -693,7 +691,7 @@ private fun OnboardingStep2Passport(
                     )
                 }
 
-                // Home Base chips (Top 6 pure 3-letter mono IATA + conditional More ▾ when > 6)
+                // Home Base chips (Top 6 pure 3-letter mono IATA + conditional aligned More ▾ when > 6)
                 OnboardingFieldLabel(Strings.t(lang, "onboarding.step2.homeBase"))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -711,8 +709,10 @@ private fun OnboardingStep2Passport(
                         )
                     }
                     if (selectedCountry?.hasMoreAirports == true) {
-                        OnboardingDashedMoreChip(
+                        OnboardingSelectableChip(
                             label = Strings.t(lang, "onboarding.step2.more"),
+                            selected = openPopover == OnboardingPopoverKind.AIRPORT,
+                            mono = false,
                             onClick = {
                                 focusManager.clearFocus()
                                 onOpenPopover(OnboardingPopoverKind.AIRPORT)
@@ -1704,14 +1704,12 @@ private fun OnboardingSelectableChip(
 
     Box(
         modifier = modifier
+            .height(32.dp)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, border, CircleShape)
             .iosPressClickable(scaleDown = 0.96f, onClick = onClick)
-            .padding(
-                horizontal = if (mono) 13.dp else 11.dp,
-                vertical = 6.5.dp
-            ),
+            .padding(horizontal = if (mono) 13.dp else 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1731,49 +1729,6 @@ private fun OnboardingSelectableChip(
                 )
             },
             color = textColor,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun OnboardingDashedMoreChip(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    val strokeColor = palette.textSecondary.copy(alpha = if (palette.isDark) 0.34f else 0.40f)
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(palette.tonalFill.copy(alpha = palette.tonalFill.alpha * 0.7f))
-            .drawBehind {
-                val strokePx = 1.dp.toPx()
-                val inset = strokePx / 2f
-                drawRoundRect(
-                    color = strokeColor,
-                    topLeft = Offset(inset, inset),
-                    size = Size(size.width - strokePx, size.height - strokePx),
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                    style = Stroke(
-                        width = strokePx,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
-                    )
-                )
-            }
-            .iosPressClickable(scaleDown = 0.96f, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.5.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = InterFontFamily,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = palette.textSecondary,
             maxLines = 1
         )
     }
