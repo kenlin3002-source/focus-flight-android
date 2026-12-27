@@ -266,16 +266,38 @@ class CharterPrivateRoutingTest {
     }
 
     @Test
-    fun `categorized aircraft directory scanning prefers webp and role directory while keeping root legacy pngs`() = runTest {
+    fun `categorized aircraft directory scanning loads 29 part 1 webps with zero legacy root pngs`() = runTest {
         val baseDb = AviationRepository(context).loadDatabase()
 
-        // Existing 17 root PNGs still resolve without regression
-        val legacyRootPngs = listOf(
+        // All 29 Part 1 categorized WebPs are present and zero legacy root PNGs remain
+        val expectedPart1Webps = setOf(
+            "commercial/a320.webp", "commercial/a321.webp", "commercial/a333.webp",
+            "commercial/a339.webp", "commercial/a359.webp", "commercial/a388.webp",
+            "commercial/at76.webp", "commercial/b38m.webp", "commercial/b738.webp",
+            "commercial/b748.webp", "commercial/b752.webp", "commercial/b763.webp",
+            "commercial/b77w.webp", "commercial/b789.webp", "commercial/bcs3.webp",
+            "commercial/crj9.webp", "commercial/dh8d.webp", "commercial/e190.webp",
+            "private/c208.webp", "private/c25c.webp", "private/cl35.webp",
+            "private/e55p.webp", "private/g650.webp", "private/g700.webp",
+            "private/gl7t.webp", "private/pc12.webp", "private/pc24.webp",
+            "military/fighter/f22.webp", "military/fighter/f35a.webp"
+        )
+        assertEquals(29, expectedPart1Webps.size)
+        assertEquals(expectedPart1Webps, baseDb.availableAircraftAssets)
+        assertTrue(
+            "Expected zero legacy root PNGs in assets/aircraft/",
+            baseDb.availableAircraftAssets.none { '/' !in it && it.endsWith(".png", ignoreCase = true) }
+        )
+        assertTrue(
+            "Expected zero PNG assets remaining in assets/aircraft/",
+            baseDb.availableAircraftAssets.none { it.endsWith(".png", ignoreCase = true) }
+        )
+
+        val syntheticLegacyRootPngs = listOf(
             "a320.png", "a321.png", "a333.png", "a339.png", "a359.png", "a388.png",
             "at76.png", "b38m.png", "b738.png", "b752.png", "b763.png", "b77w.png",
             "b789.png", "bcs3.png", "crj9.png", "dh8d.png", "e190.png"
         )
-        assertTrue(baseDb.availableAircraftAssets.containsAll(legacyRootPngs))
 
         // Resolver handles mixed categorized directories + legacy root + case normalization + non-images
         val mixedResolved = AviationRepository.resolvePreferredAircraftAssets(
@@ -300,7 +322,7 @@ class CharterPrivateRoutingTest {
         assertTrue("military/transport/c17.png" in mixedResolved)
         assertFalse("military/transport/readme.txt" in mixedResolved)
 
-        val catDb = baseDb.copy(availableAircraftAssets = mixedResolved + legacyRootPngs)
+        val catDb = baseDb.copy(availableAircraftAssets = mixedResolved + syntheticLegacyRootPngs)
 
         // Priority 1: .webp in role-matching dir beats root .png and other dir .png
         assertEquals("file:///android_asset/aircraft/commercial/a359.webp", AviationEngine.aircraftAssetPath(catDb, "A359"))
@@ -321,11 +343,14 @@ class CharterPrivateRoutingTest {
         val fallbackDb = baseDb.copy(availableAircraftAssets = setOf("commercial/crj9.webp"))
         assertEquals("file:///android_asset/aircraft/commercial/crj9.webp", AviationEngine.aircraftAssetPath(fallbackDb, "G650"))
 
-        // Root legacy PNG fallback remains valid for every single bundled aircraft
+        // Categorized Part 1 WebP + fallback chain remains valid for every single bundled aircraft
         for (ac in baseDb.aircraftList) {
             val path = AviationEngine.aircraftAssetPath(baseDb, ac.code)
             assertNotNull("Missing asset fallback for ${ac.code}", path)
             assertTrue(path!!.startsWith("file:///android_asset/aircraft/"))
+            assertTrue(path.endsWith(".webp"))
+            val relPath = path.removePrefix("file:///android_asset/aircraft/")
+            assertTrue("Resolved asset $relPath missing from availableAircraftAssets for ${ac.code}", relPath in baseDb.availableAircraftAssets)
         }
     }
 }
