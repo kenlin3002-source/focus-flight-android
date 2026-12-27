@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AnalyticsEngine
 import com.example.i18n.AppLang
@@ -393,6 +394,20 @@ fun ExploreSettingsSubView(
             SettingsActionRow(Icons.Rounded.RestartAlt, Strings.t(lang, "settings.factoryResetBtn"), { showFactoryConfirm = true }, iconTint = palette.semanticRed)
             IosInsetDivider(56.dp)
             SettingsActionRow(Icons.Rounded.Info, Strings.t(lang, "settings.aboutRow"), onOpenAboutClick, Modifier.testTag("settings_about_row"), showChevron = true)
+        }
+
+        // 7. Debug-only Onboarding Reset & Preview Entry (compiled out of Release builds)
+        if (BuildConfig.DEBUG) {
+            IosGroupedSection(title = Strings.t(lang, "settings.devKicker")) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.FlightTakeoff,
+                    label = Strings.t(lang, "settings.devOnboardingPreview"),
+                    onClick = { vm.resetOnboardingForPreview() },
+                    modifier = Modifier.testTag("settings_dev_onboarding_preview_btn"),
+                    iconTint = palette.accent,
+                    showChevron = true
+                )
+            }
         }
     }
 

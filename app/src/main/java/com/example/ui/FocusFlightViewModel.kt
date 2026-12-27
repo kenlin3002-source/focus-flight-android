@@ -87,7 +87,7 @@ data class DispatchUiState(
     val selectedAircraftCode: String? = null,
     val corridors: List<AirwayCorridor> = emptyList(),
     val selectedCorridorId: String? = null,
-    val selectedSeat: String = "12A",
+    val selectedSeat: String = "31F",
     val selectedTagId: String = "focus",
     val focusGoal: String = "",
     val showBoardingPassSheet: Boolean = false,
@@ -112,10 +112,13 @@ data class FocusFlightUiState(
     val selectedTicketDetail: FlightLogRecord? = null,
     val cloudAuth: CloudAuthState = CloudAuthState(),
     val hasPromptedNotificationPermission: Boolean = false,
+    val hasCompletedOnboarding: Boolean = true,
+    val isOnboardingAuthBusy: Boolean = false,
     val toastMessage: String? = null
 ) {
     val lang: AppLang get() = AppLang.fromCode(account.language)
     val isFlying: Boolean get() = activeFlight != null
+    val shouldShowOnboarding: Boolean get() = !isLoadingDb && !hasCompletedOnboarding && !isFlying
 }
 
 class FocusFlightViewModel(
@@ -188,6 +191,20 @@ class FocusFlightViewModel(
                 acc = profileStore.getAccount()
             }
 
+            // Determine onboarding completion status without interrupting upgrading existing users.
+            val persistedOnboarding = profileStore.getOnboardingCompletedOrNull()
+            val onboardingDone = when (persistedOnboarding) {
+                true -> true
+                false -> false
+                null -> {
+                    val existingLogs = localDb.flightLogDao().getAll()
+                    val existingAccount = profileStore.hasSavedAccount()
+                    val inferredDone = existingLogs.isNotEmpty() || existingAccount || restoredFlight != null
+                    profileStore.setOnboardingCompleted(inferredDone)
+                    inferredDone
+                }
+            }
+
             var initialOriginIata = if (acc.locationLocked) acc.currentAirport else acc.homeBase
             if (coreDb.routes[initialOriginIata].isNullOrEmpty()) {
                 val curAp = coreDb.airportByIata[initialOriginIata]
@@ -218,6 +235,7 @@ class FocusFlightViewModel(
                     account = acc,
                     activeFlight = restoredFlight ?: it.activeFlight,
                     hasPromptedNotificationPermission = promptedNotif,
+                    hasCompletedOnboarding = onboardingDone,
                     dispatch = it.dispatch.copy(
                         origin = orig,
                         dest = dest,
@@ -1809,7 +1827,9 @@ class FocusFlightViewModel(
     fun setLanguage(lang: AppLang) {
         viewModelScope.launch {
             val updated = profileStore.updateAccount { it.copy(language = lang.code) }
-            syncAccountIfSignedIn(updated)
+            if (_ui.value.hasCompletedOnboarding) {
+                syncAccountIfSignedIn(updated)
+            }
             currentSnapshot?.let { snap ->
                 val updatedSnap = snap.copy(languageCode = lang.code)
                 setAndPersistSnapshot(
@@ -1943,6 +1963,178 @@ class FocusFlightViewModel(
                 if (_ui.value.cloudAuth.isSignedIn) syncCloudNow()
             }
         }
+    }
+
+    // =========================================================================
+    // 3-Step Seat 31F Onboarding (Issue #15)
+    // =========================================================================
+
+    fun resetOnboardingForPreview() {
+        viewModelScope.launch {
+            profileStore.setOnboardingCompleted(false)
+            _ui.update {
+                it.copy(
+                    hasCompletedOnboarding = false,
+                    exploreSubView = ExploreSubView.HUB
+                )
+            }
+        }
+    }
+
+    fun signInForOnboarding(
+        activityContext: Context,
+        onNewAccountReady: (suggestedPassengerName: String) -> Unit
+    ) {
+        if (_ui.value.isOnboardingAuthBusy) return
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    isOnboardingAuthBusy = true,
+                    cloudAuth = it.cloudAuth.copy(isSyncing = true)
+                )
+            }
+            val result = GoogleAuthHelper.signInInteractive(activityContext)
+            result.onSuccess { user ->
+                val hasCloudData = cloudRepo.hasExistingCloudData(user.uid).getOrDefault(false)
+                if (hasCloudData) {
+                    // Returning cloud user: restore profile + logbook and skip Step 2 & 3 directly.
+                    onAuthenticatedSession(user.uid, user.email, user.displayName, triggerSync = false)
+                    val localAcc = profileStore.getAccount()
+                    val localFlights = localDb.flightLogDao().getAll().map { it.toModel() }
+                    val syncRes = cloudRepo.syncBidirectional(user.uid, localAcc, localFlights)
+                    syncRes.onSuccess { (resolvedAcc, mergedFlights) ->
+                        val preserved = resolvedAcc.copy(
+                            themeId = localAcc.themeId,
+                            appearanceMode = localAcc.appearanceMode
+                        )
+                        profileStore.saveAccount(preserved)
+                        localDb.flightLogDao().upsertAll(mergedFlights.map { it.toEntity() })
+                        profileStore.setOnboardingCompleted(true)
+                        applyAccountToDispatch(preserved)
+                        _ui.update {
+                            it.copy(
+                                hasCompletedOnboarding = true,
+                                isOnboardingAuthBusy = false,
+                                cloudAuth = it.cloudAuth.copy(
+                                    isSyncing = false,
+                                    lastSyncedLabel = currentZulu()
+                                )
+                            )
+                        }
+                        showToast(Strings.t(AppLang.fromCode(preserved.language), "settings.synced"))
+                    }.onFailure {
+                        // Sync failed temporarily; allow user to continue through Step 2 with prefilled name
+                        _ui.update {
+                            it.copy(
+                                isOnboardingAuthBusy = false,
+                                cloudAuth = it.cloudAuth.copy(isSyncing = false)
+                            )
+                        }
+                        onNewAccountReady(OnboardingGeoCatalog.formatBoardingPassName(user.displayName))
+                    }
+                } else {
+                    // Brand-new Google user: attach read-only session, defer Firestore write until Step 3 completion.
+                    onAuthenticatedSession(user.uid, user.email, user.displayName, triggerSync = false)
+                    _ui.update {
+                        it.copy(
+                            isOnboardingAuthBusy = false,
+                            cloudAuth = it.cloudAuth.copy(isSyncing = false)
+                        )
+                    }
+                    onNewAccountReady(OnboardingGeoCatalog.formatBoardingPassName(user.displayName))
+                }
+            }.onFailure { err ->
+                _ui.update {
+                    it.copy(
+                        isOnboardingAuthBusy = false,
+                        cloudAuth = it.cloudAuth.copy(isSyncing = false)
+                    )
+                }
+                val cancelled = err is androidx.credentials.exceptions.GetCredentialCancellationException
+                if (!cancelled) {
+                    showToast(Strings.t(_ui.value.lang, "onboarding.googleUnavailable"))
+                }
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        passengerName: String,
+        homeBaseIata: String,
+        themeId: String,
+        defaultSeat: String,
+        autoCabinAudio: Boolean,
+        chimeEnabled: Boolean,
+        language: AppLang
+    ) {
+        val db = _ui.value.db
+        val cleanBase = homeBaseIata.trim().uppercase().take(3)
+        val validBase = if (db == null || cleanBase in db.airportByIata) cleanBase else _ui.value.account.homeBase
+        val cleanSeat = defaultSeat.trim().uppercase().ifBlank { "31F" }
+        val cabin = when (cleanSeat) {
+            "01A" -> "FIRST CLASS"
+            "04K" -> "BUSINESS"
+            else -> "ECONOMY"
+        }
+        val cleanPax = passengerName.trim().uppercase().ifBlank { "PILOT/31F" }.take(40)
+        val fallbackDisplay = _ui.value.cloudAuth.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: cleanPax
+
+        viewModelScope.launch {
+            val updated = profileStore.updateAccount { acc ->
+                acc.copy(
+                    displayName = fallbackDisplay.take(40),
+                    passengerName = cleanPax,
+                    homeBase = validBase,
+                    currentAirport = validBase,
+                    locationLocked = false,
+                    defaultSeat = cleanSeat,
+                    defaultCabin = cabin,
+                    themeId = themeId,
+                    autoCabinAudio = autoCabinAudio,
+                    chimeEnabled = chimeEnabled,
+                    language = language.code
+                )
+            }
+            profileStore.setOnboardingCompleted(true)
+            applyAccountToDispatch(updated)
+            _ui.update { it.copy(hasCompletedOnboarding = true) }
+            syncAccountIfSignedIn(updated)
+        }
+    }
+
+    private fun applyAccountToDispatch(acc: PilotAccount) {
+        val db = _ui.value.db ?: return
+        val originCode = if (acc.locationLocked) acc.currentAirport else acc.homeBase
+        val orig = db.airportByIata[originCode]
+            ?: db.airportByIata[acc.homeBase]
+            ?: db.airportByIata["TPE"]
+            ?: db.airports.firstOrNull()
+        val destCode = if (orig?.iata == "TPE") "NRT" else {
+            orig?.let { o ->
+                db.routes[o.iata]?.keys
+                    ?.mapNotNull { db.airportByIata[it] }
+                    ?.maxByOrNull { it.hubScore }
+                    ?.iata
+            } ?: "TPE"
+        }
+        val dest = db.airportByIata[destCode]
+            ?.takeIf { it.iata != orig?.iata }
+            ?: db.airportByIata["NRT"]?.takeIf { it.iata != orig?.iata }
+            ?: db.airportByIata["TPE"]
+
+        _ui.update {
+            it.copy(
+                account = acc,
+                dispatch = it.dispatch.copy(
+                    origin = orig ?: it.dispatch.origin,
+                    dest = dest ?: it.dispatch.dest,
+                    selectedSeat = acc.defaultSeat
+                )
+            )
+        }
+        refreshFeaturedDestinations()
+        recomputeDispatchRoute()
     }
 
     // =========================================================================

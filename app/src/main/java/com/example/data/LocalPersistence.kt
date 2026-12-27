@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -185,6 +186,7 @@ class ProfilePreferencesStore(private val context: Context) {
     }
 
     private val accountKey = stringPreferencesKey("pilot_account_json")
+    private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
 
     val accountFlow: Flow<PilotAccount> = context.pilotDataStore.data.map { prefs ->
         val raw = prefs[accountKey]
@@ -195,7 +197,27 @@ class ProfilePreferencesStore(private val context: Context) {
         }
     }
 
+    val onboardingCompletedFlow: Flow<Boolean> = context.pilotDataStore.data.map { prefs ->
+        prefs[onboardingCompletedKey] ?: false
+    }
+
     suspend fun getAccount(): PilotAccount = accountFlow.first()
+
+    suspend fun hasSavedAccount(): Boolean = context.pilotDataStore.data.map { prefs ->
+        !prefs[accountKey].isNullOrBlank()
+    }.first()
+
+    suspend fun isOnboardingCompleted(): Boolean = onboardingCompletedFlow.first()
+
+    suspend fun getOnboardingCompletedOrNull(): Boolean? = context.pilotDataStore.data.map { prefs ->
+        prefs[onboardingCompletedKey]
+    }.first()
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.pilotDataStore.edit { prefs ->
+            prefs[onboardingCompletedKey] = completed
+        }
+    }
 
     suspend fun saveAccount(account: PilotAccount) {
         context.pilotDataStore.edit { prefs ->
