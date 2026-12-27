@@ -42,7 +42,6 @@ import com.example.ui.FocusFlightViewModel
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -76,6 +75,19 @@ fun DispatchScreen(
     val selectedSched = d.schedules.getOrNull(d.selectedScheduleIndex)
     val metroSiblings = remember(db, d.origin?.iata) {
         d.origin?.let { AviationEngine.getMetroSiblings(db, it.iata) } ?: emptyList()
+    }
+    val originHasRoutes = remember(db, d.origin?.iata) {
+        d.origin?.let { AviationEngine.hasOutboundCommercialRoutes(db, it.iata) } ?: true
+    }
+    val nearestHub = remember(db, d.origin?.iata, originHasRoutes) {
+        if (!originHasRoutes && d.origin != null) {
+            AviationEngine.findNearestCommercialHub(db, d.origin)
+        } else null
+    }
+    val directWindowInfo = remember(db, d.origin?.iata, d.durationTargetMin, originHasRoutes) {
+        if (originHasRoutes && d.origin != null) {
+            AviationEngine.inspectDirectWindow(db, d.origin.iata, d.durationTargetMin)
+        } else null
     }
     val isOriginLocked = ui.account.locationLocked
 
@@ -187,14 +199,89 @@ fun DispatchScreen(
                 }
             }
 
+            // Honest zero-route home base notice (decoupled from commercial departure hub; reserves space for future #19 charter)
+            if (!originHasRoutes && d.origin != null) {
+                Spacer(Modifier.height(10.dp))
+                LiquidTonalSurface(
+                    cornerRadius = 16.dp,
+                    accentColor = palette.semanticAmber,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dispatch_zero_route_banner")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = Strings.t(lang, "dispatch.zeroRoute.title"),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.semanticAmber
+                        )
+                        val bodyText = if (nearestHub != null) {
+                            Strings.t(
+                                lang,
+                                "dispatch.zeroRoute.body",
+                                mapOf(
+                                    "base" to d.origin.iata,
+                                    "hub" to nearestHub.airport.iata,
+                                    "city" to nearestHub.airport.displayCity(lang),
+                                    "dist" to nearestHub.distKm
+                                )
+                            )
+                        } else {
+                            Strings.t(
+                                lang,
+                                "dispatch.zeroRoute.bodyNoHub",
+                                mapOf("base" to d.origin.iata)
+                            )
+                        }
+                        Text(
+                            text = bodyText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                        if (nearestHub != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LiquidTonalSurface(
+                                    selected = true,
+                                    cornerRadius = 999.dp,
+                                    accentColor = palette.accent,
+                                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                                    onClick = { vm.switchDepartureToNearestHub() },
+                                    modifier = Modifier.testTag("dispatch_switch_nearest_hub_btn")
+                                ) {
+                                    Text(
+                                        text = Strings.t(
+                                            lang,
+                                            "dispatch.zeroRoute.switchHub",
+                                            mapOf(
+                                                "hub" to nearestHub.airport.iata,
+                                                "dist" to nearestHub.distKm
+                                            )
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.accent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
             IosInsetDivider(0.dp)
             Spacer(Modifier.height(14.dp))
 
             // Continuous Focus Duration Slider + 9 Quick Preset Stops
-            val win = max(22, min(125, (d.durationTargetMin * 0.24).roundToInt()))
-            val minM = max(15, d.durationTargetMin - win)
-            val maxM = d.durationTargetMin + win
+            val winRange = AviationEngine.durationWindowRange(d.durationTargetMin)
+            val minM = winRange.first
+            val maxM = winRange.last
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,13 +357,89 @@ fun DispatchScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            // Honest island / sparse-window notice when no nonstop exists in target duration window
+            if (directWindowInfo != null && !directWindowInfo.hasDirectInWindow &&
+                (directWindowInfo.nearestShorterDirect != null || directWindowInfo.nearestLongerDirect != null)
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("dispatch_no_direct_window_notice")
+                ) {
+                    Text(
+                        text = Strings.t(lang, "dispatch.window.noDirect"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        directWindowInfo.nearestShorterDirect?.let { shorter ->
+                            LiquidTonalSurface(
+                                cornerRadius = 999.dp,
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                                onClick = {
+                                    vm.setDurationTarget(shorter.blockMin)
+                                    vm.setDestination(
+                                        airport = shorter.dest,
+                                        switchOrigin = if (shorter.isSiblingOrigin) shorter.origin else null
+                                    )
+                                }
+                            ) {
+                                Text(
+                                    text = Strings.t(
+                                        lang,
+                                        "dispatch.window.short",
+                                        mapOf(
+                                            "iata" to shorter.dest.iata,
+                                            "dur" to AviationEngine.formatDurationCompact(shorter.blockMin)
+                                        )
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = palette.accent
+                                )
+                            }
+                        }
+                        directWindowInfo.nearestLongerDirect?.let { longer ->
+                            LiquidTonalSurface(
+                                cornerRadius = 999.dp,
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                                onClick = {
+                                    vm.setDurationTarget(longer.blockMin)
+                                    vm.setDestination(
+                                        airport = longer.dest,
+                                        switchOrigin = if (longer.isSiblingOrigin) longer.origin else null
+                                    )
+                                }
+                            ) {
+                                Text(
+                                    text = Strings.t(
+                                        lang,
+                                        "dispatch.window.long",
+                                        mapOf(
+                                            "iata" to longer.dest.iata,
+                                            "dur" to AviationEngine.formatDurationCompact(longer.blockMin)
+                                        )
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = palette.accent
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             // Featured real destinations matching duration
             if (d.featuredDests.isEmpty()) {
-                Text(
-                    text = Strings.t(lang, "dispatch.feat.empty"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textMuted
-                )
+                if (originHasRoutes) {
+                    Text(
+                        text = Strings.t(lang, "dispatch.feat.empty"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textMuted
+                    )
+                }
             } else {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -319,7 +482,8 @@ fun DispatchScreen(
 
             if (selectedItin == null || selectedLeg == null) {
                 Text(
-                    text = Strings.t(lang, "dispatch.noRoute"),
+                    text = if (!originHasRoutes) Strings.t(lang, "dispatch.zeroRoute.step2")
+                    else Strings.t(lang, "dispatch.noRoute"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.semanticAmber
                 )

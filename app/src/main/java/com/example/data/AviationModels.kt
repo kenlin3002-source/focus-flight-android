@@ -21,18 +21,8 @@ data class Airport(
 ) {
     fun displayCity(lang: AppLang): String {
         if (lang == AppLang.EN) return city.ifBlank { name }
-        val tokens = zh.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return city.ifBlank { name }
-        val first = tokens.first()
-        val countryOnlyTokens = setOf(
-            "台灣", "臺灣", "中國", "日本", "韓國", "美國", "英國", "法國", "德國",
-            "澳洲", "加拿大", "泰國", "越南", "菲律賓", "印尼", "馬來西亞"
-        )
-        return if (tokens.size == 1 && first in countryOnlyTokens && city.isNotBlank()) {
-            city
-        } else {
-            first
-        }
+        val countryZh = OnboardingGeoCatalog.resolveCountryNameZh(country, iso)
+        return OnboardingGeoCatalog.resolveSafeCityZh(this, countryZh)
     }
 
     fun sizeBadge(): String = when {
@@ -220,6 +210,12 @@ data class FeaturedDest(
     val viaIata: String? = null,
     val score: Double = 0.0,
     val isClosestFallback: Boolean = false
+)
+
+data class DirectWindowRange(
+    val hasDirectInWindow: Boolean,
+    val nearestShorterDirect: FeaturedDest?,
+    val nearestLongerDirect: FeaturedDest?
 )
 
 enum class FlightPhase(

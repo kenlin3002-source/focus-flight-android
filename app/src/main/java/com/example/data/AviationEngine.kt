@@ -230,6 +230,96 @@ object AviationEngine {
 
     // ---------- Featured Destinations by Continuous Duration Slider ----------
 
+    fun durationWindowRange(targetMinutes: Int): IntRange {
+        val safeTarget = targetMinutes.coerceIn(15, 1440)
+        val window = max(22, min(125, (safeTarget * 0.24).roundToInt()))
+        return max(15, safeTarget - window)..(safeTarget + window)
+    }
+
+    fun hasOutboundCommercialRoutes(db: AviationDatabase, iata: String): Boolean {
+        val out = db.routes[iata.trim().uppercase()] ?: return false
+        return out.values.any { it.carriers.isNotEmpty() }
+    }
+
+    fun findNearestCommercialHub(db: AviationDatabase, origin: Airport): DiversionCandidate? =
+        findNearestDiversionAirports(
+            db = db,
+            lat = origin.lat,
+            lon = origin.lon,
+            excludeIatas = setOf(origin.iata),
+            limit = 1,
+            needLargeRunway = false
+        ).firstOrNull()
+
+    fun inspectDirectWindow(
+        db: AviationDatabase,
+        originIata: String,
+        targetMinutes: Int
+    ): DirectWindowRange {
+        val origCode = originIata.trim().uppercase()
+        val origin = db.airportByIata[origCode]
+            ?: return DirectWindowRange(false, null, null)
+        val windowRange = durationWindowRange(targetMinutes)
+        var hasInWindow = false
+        var bestShorter: FeaturedDest? = null
+        var bestLonger: FeaturedDest? = null
+
+        fun scan(origAp: Airport, isSibling: Boolean) {
+            val outMap = db.routes[origAp.iata] ?: return
+            for ((destCode, route) in outMap) {
+                if (destCode == origCode || destCode == origAp.iata) continue
+                if (route.carriers.isEmpty()) continue
+                val destAp = db.airportByIata[destCode] ?: continue
+                if (route.blockMin in windowRange) {
+                    hasInWindow = true
+                } else if (route.blockMin < windowRange.first) {
+                    val prev = bestShorter
+                    if (prev == null ||
+                        route.blockMin > prev.blockMin ||
+                        (route.blockMin == prev.blockMin && !isSibling && prev.isSiblingOrigin) ||
+                        (route.blockMin == prev.blockMin && isSibling == prev.isSiblingOrigin && destAp.hubScore > prev.dest.hubScore)
+                    ) {
+                        bestShorter = FeaturedDest(
+                            origin = origAp,
+                            dest = destAp,
+                            blockMin = route.blockMin,
+                            carriers = route.carriers,
+                            isSiblingOrigin = isSibling,
+                            isConnecting = false,
+                            isClosestFallback = true
+                        )
+                    }
+                } else {
+                    val prev = bestLonger
+                    if (prev == null ||
+                        route.blockMin < prev.blockMin ||
+                        (route.blockMin == prev.blockMin && !isSibling && prev.isSiblingOrigin) ||
+                        (route.blockMin == prev.blockMin && isSibling == prev.isSiblingOrigin && destAp.hubScore > prev.dest.hubScore)
+                    ) {
+                        bestLonger = FeaturedDest(
+                            origin = origAp,
+                            dest = destAp,
+                            blockMin = route.blockMin,
+                            carriers = route.carriers,
+                            isSiblingOrigin = isSibling,
+                            isConnecting = false,
+                            isClosestFallback = true
+                        )
+                    }
+                }
+            }
+        }
+
+        scan(origin, false)
+        getMetroSiblings(db, origCode).forEach { sib -> scan(sib, true) }
+
+        return DirectWindowRange(
+            hasDirectInWindow = hasInWindow,
+            nearestShorterDirect = if (hasInWindow) null else bestShorter,
+            nearestLongerDirect = if (hasInWindow) null else bestLonger
+        )
+    }
+
     fun featuredDestinations(
         db: AviationDatabase,
         originIata: String,
@@ -240,9 +330,9 @@ object AviationEngine {
         val origCode = originIata.trim().uppercase()
         val origin = db.airportByIata[origCode] ?: return emptyList()
         val safeTarget = targetMinutes.coerceIn(15, 1440)
-        val window = max(22, min(125, (safeTarget * 0.24).roundToInt()))
-        val minM = max(15, safeTarget - window)
-        val maxM = safeTarget + window
+        val windowRange = durationWindowRange(safeTarget)
+        val minM = windowRange.first
+        val maxM = windowRange.last
 
         val directInWindow = LinkedHashMap<String, FeaturedDest>()
         val directFallbackByDest = LinkedHashMap<String, FeaturedDest>()
@@ -255,7 +345,8 @@ object AviationEngine {
                 val destAp = db.airportByIata[destCode] ?: continue
                 val diff = abs(route.blockMin - safeTarget)
                 val twBoost = if (origAp.iso == "TW" && destCode in TAIWAN_GEMS) 65.0 else 0.0
-                val score = 1000.0 - diff * 7.5 + destAp.hubScore * 1.6 + route.carriers.size * 18.0 + twBoost - (if (isSibling) 85.0 else 0.0)
+                val carrierBonus = min(route.carriers.size, 5) * 6.0
+                val score = 1000.0 - diff * 12.0 + destAp.hubScore * 0.12 + carrierBonus + twBoost - (if (isSibling) 85.0 else 0.0)
                 val item = FeaturedDest(
                     origin = origAp,
                     dest = destAp,
@@ -315,7 +406,7 @@ object AviationEngine {
                     if (legKm > max(gcKm * 1.65, gcKm + 650.0)) continue
 
                     val diff = abs(total - safeTarget)
-                    val score = 760.0 - diff * 6.0 + destAp.hubScore * 1.45 + (if (shareCarrier) 45.0 else 0.0)
+                    val score = 760.0 - diff * 10.0 + destAp.hubScore * 0.12 + (if (shareCarrier) 30.0 else 0.0)
                     val carriers = if (shareCarrier) shared + r1.carriers.filterNot { it in shared } else r1.carriers
                     val item = FeaturedDest(
                         origin = origin,
@@ -571,11 +662,20 @@ object AviationEngine {
 
     // ---------- Strict Airline Fleet Filtering ----------
 
+    fun isAircraftWithinCorridorRange(aircraft: Aircraft, corridor: AirwayCorridor): Boolean =
+        corridor.totalKm <= aircraft.maxRangeKm
+
+    fun computeDetourDeltaMin(extraKm: Double, cruiseKmh: Int): Int {
+        val safeCruiseKmh = if (cruiseKmh > 0) cruiseKmh.toDouble() else 820.0
+        return ((max(0.0, extraKm) / safeCruiseKmh) * 60.0).roundToInt().coerceIn(0, 120)
+    }
+
     fun getAircraftForCarrierAndRoute(
         db: AviationDatabase,
         airlineCode: String,
         origin: Airport,
-        dest: Airport
+        dest: Airport,
+        routeDistanceKm: Double? = null
     ): List<Aircraft> {
         val key = "${origin.iata}-${dest.iata}"
         val overrideCodes = db.routeEquipmentOverrides[key]?.get(airlineCode)
@@ -584,13 +684,14 @@ object AviationEngine {
             if (matched.isNotEmpty()) return matched
         }
 
-        val distKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon)
+        val gcKm = haversineKm(origin.lat, origin.lon, dest.lat, dest.lon)
+        val distKm = routeDistanceKm?.takeIf { it.isFinite() && it > 0.0 } ?: gcKm
         val airline = db.airlineByIata[airlineCode]
         val fleet = (airline?.fleet?.takeIf { it.isNotEmpty() } ?: listOf("A320", "B738"))
             .mapNotNull { db.aircraftByCode[it] }
             .distinctBy { it.code }
 
-        val capable = fleet.filter { it.maxRangeKm >= distKm * 0.96 }
+        val capable = fleet.filter { it.maxRangeKm >= distKm }
             .ifEmpty { fleet.sortedByDescending { it.maxRangeKm }.take(2) }
             .ifEmpty { listOfNotNull(db.aircraftByCode["A320"] ?: db.aircraftList.firstOrNull()) }
 
@@ -776,7 +877,12 @@ object AviationEngine {
 
     // ---------- Published ATS Airways, Iconic Stitched Combos & Real VOR Corridors ----------
 
-    fun planCorridors(db: AviationDatabase, origin: Airport, dest: Airport): List<AirwayCorridor> {
+    fun planCorridors(
+        db: AviationDatabase,
+        origin: Airport,
+        dest: Airport,
+        cruiseKmh: Int = 820
+    ): List<AirwayCorridor> {
         val gcKm = max(10.0, haversineKm(origin.lat, origin.lon, dest.lat, dest.lon))
         val mainBrg = initialBearingDeg(origin.lat, origin.lon, dest.lat, dest.lon)
         val results = ArrayList<AirwayCorridor>()
@@ -803,7 +909,8 @@ object AviationEngine {
                             origin = origin,
                             dest = dest,
                             midWaypoints = combined,
-                            gcKm = gcKm
+                            gcKm = gcKm,
+                            cruiseKmh = cruiseKmh
                         )
                     )
                 }
@@ -826,7 +933,8 @@ object AviationEngine {
                             origin = origin,
                             dest = dest,
                             midWaypoints = combined,
-                            gcKm = gcKm
+                            gcKm = gcKm,
+                            cruiseKmh = cruiseKmh
                         )
                     )
                 }
@@ -865,7 +973,8 @@ object AviationEngine {
                     origin = origin,
                     dest = dest,
                     midWaypoints = matched,
-                    gcKm = gcKm
+                    gcKm = gcKm,
+                    cruiseKmh = cruiseKmh
                 )
                 if (built.detourPct <= 24.0) {
                     val coverageRatio = (segSpanKm / gcKm).coerceIn(0.0, 1.0)
@@ -898,7 +1007,8 @@ object AviationEngine {
                     origin = origin,
                     dest = dest,
                     midWaypoints = vorMid,
-                    gcKm = gcKm
+                    gcKm = gcKm,
+                    cruiseKmh = cruiseKmh
                 )
             )
         }
@@ -918,7 +1028,8 @@ object AviationEngine {
                 origin = origin,
                 dest = dest,
                 midWaypoints = gcMids,
-                gcKm = gcKm
+                gcKm = gcKm,
+                cruiseKmh = cruiseKmh
             )
         )
 
@@ -941,7 +1052,8 @@ object AviationEngine {
                     origin = origin,
                     dest = dest,
                     midWaypoints = alt1,
-                    gcKm = gcKm
+                    gcKm = gcKm,
+                    cruiseKmh = cruiseKmh
                 )
             )
         }
@@ -962,7 +1074,8 @@ object AviationEngine {
                     origin = origin,
                     dest = dest,
                     midWaypoints = alt2,
-                    gcKm = gcKm
+                    gcKm = gcKm,
+                    cruiseKmh = cruiseKmh
                 )
             )
         }
@@ -1119,7 +1232,8 @@ object AviationEngine {
         origin: Airport,
         dest: Airport,
         midWaypoints: List<Waypoint>,
-        gcKm: Double
+        gcKm: Double,
+        cruiseKmh: Int = 820
     ): AirwayCorridor {
         val raw = buildList {
             add(Waypoint(origin.iata, origin.city, origin.lat, origin.lon, "DEP"))
@@ -1139,7 +1253,7 @@ object AviationEngine {
         }
         val detourPct = max(0.0, ((totalKm - gcKm) / max(1.0, gcKm)) * 100.0)
         val extraKm = max(0.0, totalKm - gcKm)
-        val distDeltaMin = ((extraKm / 820.0) * 60.0).roundToInt().coerceIn(0, 28)
+        val distDeltaMin = computeDetourDeltaMin(extraKm, cruiseKmh)
 
         // Build standard ICAO ATS route string
         val ats = buildString {

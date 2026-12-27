@@ -205,25 +205,19 @@ class FocusFlightViewModel(
                 }
             }
 
-            var initialOriginIata = if (acc.locationLocked) acc.currentAirport else acc.homeBase
-            if (coreDb.routes[initialOriginIata].isNullOrEmpty()) {
-                val curAp = coreDb.airportByIata[initialOriginIata]
-                val nearest = curAp?.let {
-                    AviationEngine.findNearestDiversionAirports(coreDb, it.lat, it.lon, emptySet(), limit = 1).firstOrNull()?.airport
-                }
-                initialOriginIata = nearest?.iata ?: acc.homeBase
-                if (acc.locationLocked && initialOriginIata != acc.currentAirport) {
-                    acc = profileStore.updateAccount { it.copy(currentAirport = initialOriginIata) }
-                }
-            }
-            val orig = coreDb.airportByIata[initialOriginIata] ?: coreDb.airportByIata["TPE"] ?: coreDb.airports.first()
+            // Preserve passport homeBase and currentAirport faithfully (never silently overwrite zero-route bases)
+            val initialOriginIata = if (acc.locationLocked) acc.currentAirport else acc.homeBase
+            val orig = coreDb.airportByIata[initialOriginIata]
+                ?: coreDb.airportByIata[acc.homeBase]
+                ?: coreDb.airportByIata["TPE"]
+                ?: coreDb.airports.first()
             val defaultDestCode = if (orig.iata == "TPE") "NRT" else {
                 coreDb.routes[orig.iata]?.keys
                     ?.mapNotNull { coreDb.airportByIata[it] }
                     ?.maxByOrNull { it.hubScore }
-                    ?.iata ?: "TPE"
+                    ?.iata
             }
-            val dest = coreDb.airportByIata[defaultDestCode] ?: coreDb.airportByIata["NRT"]
+            val dest = defaultDestCode?.let { coreDb.airportByIata[it] }
             val mapAlreadyReady = aviationRepo.isMapReady
 
             _ui.update {
@@ -268,34 +262,52 @@ class FocusFlightViewModel(
     }
 
     private suspend fun applyDeferredMapData(fullDb: AviationDatabase) {
-        val snapshotLeg = _ui.value.dispatch.let { d ->
+        val snapshotDispatch = _ui.value.dispatch
+        val snapshotLeg = snapshotDispatch.let { d ->
             d.itineraries.getOrNull(d.selectedItineraryIndex)?.legs?.getOrNull(d.selectedLegIndex)
         }
+        val snapshotCruiseKmh = snapshotDispatch.selectedAircraftCode
+            ?.let { fullDb.aircraftByCode[it]?.cruiseKmh }
+            ?: 820
         val precomputedCorridors = snapshotLeg?.let { leg ->
             withContext(Dispatchers.Default) {
-                AviationEngine.planCorridors(fullDb, leg.origin, leg.dest)
+                AviationEngine.planCorridors(fullDb, leg.origin, leg.dest, cruiseKmh = snapshotCruiseKmh)
             }
         }
         _ui.update { st ->
             val d = st.dispatch
             val leg = d.itineraries.getOrNull(d.selectedItineraryIndex)?.legs?.getOrNull(d.selectedLegIndex)
             if (leg != null) {
+                val activeCruiseKmh = d.selectedAircraftCode
+                    ?.let { fullDb.aircraftByCode[it]?.cruiseKmh }
+                    ?: 820
                 val upgradedCorridors = if (
                     precomputedCorridors != null &&
                     leg.origin.iata == snapshotLeg.origin.iata &&
-                    leg.dest.iata == snapshotLeg.dest.iata
+                    leg.dest.iata == snapshotLeg.dest.iata &&
+                    activeCruiseKmh == snapshotCruiseKmh
                 ) {
                     precomputedCorridors
                 } else {
-                    AviationEngine.planCorridors(fullDb, leg.origin, leg.dest)
+                    AviationEngine.planCorridors(fullDb, leg.origin, leg.dest, cruiseKmh = activeCruiseKmh)
                 }
                 val chosenCorrId = leg.selectedCorridorId?.takeIf { id ->
                     upgradedCorridors.any { it.id == id }
                 } ?: upgradedCorridors.firstOrNull()?.id
+                val chosenCorr = upgradedCorridors.firstOrNull { it.id == chosenCorrId }
+                val carrierCode = d.selectedCarrierCode ?: leg.selectedCarrier
+                val updatedFleet = AviationEngine.getAircraftForCarrierAndRoute(
+                    fullDb, carrierCode, leg.origin, leg.dest,
+                    routeDistanceKm = chosenCorr?.totalKm?.toDouble()
+                )
+                val nextAc = d.selectedAircraftCode?.takeIf { code -> updatedFleet.any { it.code == code } }
+                    ?: updatedFleet.firstOrNull()?.code
                 st.copy(
                     db = fullDb,
                     isMapReady = true,
                     dispatch = d.copy(
+                        availableAircraft = updatedFleet,
+                        selectedAircraftCode = nextAc,
                         corridors = upgradedCorridors,
                         selectedCorridorId = chosenCorrId
                     )
@@ -408,6 +420,21 @@ class FocusFlightViewModel(
         recomputeDispatchRoute()
     }
 
+    fun switchDepartureToNearestHub() {
+        val st = _ui.value
+        val db = st.db ?: return
+        val orig = st.dispatch.origin ?: return
+        val nearest = AviationEngine.findNearestCommercialHub(db, orig)?.airport ?: return
+        val nextDest = db.routes[nearest.iata]?.keys
+            ?.mapNotNull { db.airportByIata[it] }
+            ?.maxByOrNull { it.hubScore }
+            ?: st.dispatch.dest?.takeIf { it.iata != nearest.iata }
+        // Decoupled from account.homeBase: never silently overwrite passport homeBase
+        _ui.update { it.copy(dispatch = it.dispatch.copy(origin = nearest, dest = nextDest)) }
+        refreshFeaturedDestinations()
+        recomputeDispatchRoute()
+    }
+
     fun swapOriginAndDest() {
         val st = _ui.value
         if (st.account.locationLocked) return
@@ -498,17 +525,29 @@ class FocusFlightViewModel(
         val itin = itins.getOrNull(itinIdx) ?: return
         val leg = itin.legs.getOrNull(legIdx) ?: return
 
+        val savedCruiseKmh = leg.selectedAircraftCode?.let { db.aircraftByCode[it]?.cruiseKmh } ?: 820
+        val initialCorridors = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = savedCruiseKmh)
+        val initialCorrId = leg.selectedCorridorId?.takeIf { id -> initialCorridors.any { it.id == id } }
+            ?: initialCorridors.firstOrNull()?.id
+        val initialCorr = initialCorridors.firstOrNull { it.id == initialCorrId }
+
         val schedules = AviationEngine.getSchedulesForRoute(db, carrierCode, leg.origin, leg.dest, leg.blockMin)
         val savedSchedIdx = leg.selectedSchedule?.let { saved ->
             schedules.indexOfFirst { it.flightNumber == saved.flightNumber && it.dep == saved.dep }
         }?.takeIf { it >= 0 } ?: 0
         val chosenSched = schedules.getOrNull(savedSchedIdx)
-        val fleet = AviationEngine.getAircraftForCarrierAndRoute(db, carrierCode, leg.origin, leg.dest)
+        val fleet = AviationEngine.getAircraftForCarrierAndRoute(
+            db, carrierCode, leg.origin, leg.dest,
+            routeDistanceKm = initialCorr?.totalKm?.toDouble()
+        )
         val defaultAc = leg.selectedAircraftCode?.takeIf { code -> fleet.any { it.code == code } }
             ?: chosenSched?.aircraftCode?.takeIf { code -> fleet.any { it.code == code } }
             ?: fleet.firstOrNull()?.code
-        val corridors = AviationEngine.planCorridors(db, leg.origin, leg.dest)
-        val chosenCorrId = leg.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
+        val resolvedCruiseKmh = defaultAc?.let { code -> fleet.firstOrNull { it.code == code }?.cruiseKmh } ?: 820
+        val corridors = if (resolvedCruiseKmh != savedCruiseKmh) {
+            AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = resolvedCruiseKmh)
+        } else initialCorridors
+        val chosenCorrId = initialCorrId?.takeIf { id -> corridors.any { it.id == id } }
             ?: corridors.firstOrNull()?.id
 
         _ui.update {
@@ -530,17 +569,27 @@ class FocusFlightViewModel(
     }
 
     fun selectSchedule(index: Int) {
+        val db = _ui.value.db
         val d = _ui.value.dispatch
         val sched = d.schedules.getOrNull(index) ?: return
+        val prevAc = d.selectedAircraftCode
         val acCode = sched.aircraftCode.takeIf { code -> d.availableAircraft.any { it.code == code } }
-            ?: d.selectedAircraftCode
+            ?: prevAc
         val updatedItins = d.itineraries.toMutableList()
         val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
-        if (itin != null && d.selectedLegIndex in itin.legs.indices) {
+        val leg = itin?.legs?.getOrNull(d.selectedLegIndex)
+        val updatedCorridors = if (db != null && leg != null && acCode != null && acCode != prevAc) {
+            val cruise = db.aircraftByCode[acCode]?.cruiseKmh ?: 820
+            AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = cruise)
+        } else d.corridors
+        val chosenCorrId = d.selectedCorridorId?.takeIf { cid -> updatedCorridors.any { it.id == cid } }
+            ?: updatedCorridors.firstOrNull()?.id
+        if (itin != null && leg != null && d.selectedLegIndex in itin.legs.indices) {
             val legs = itin.legs.toMutableList()
-            legs[d.selectedLegIndex] = legs[d.selectedLegIndex].copy(
+            legs[d.selectedLegIndex] = leg.copy(
                 selectedSchedule = sched,
-                selectedAircraftCode = acCode
+                selectedAircraftCode = acCode,
+                selectedCorridorId = chosenCorrId
             )
             updatedItins[d.selectedItineraryIndex] = itin.copy(legs = legs)
         }
@@ -549,34 +598,91 @@ class FocusFlightViewModel(
                 dispatch = it.dispatch.copy(
                     itineraries = updatedItins,
                     selectedScheduleIndex = index,
-                    selectedAircraftCode = acCode
+                    selectedAircraftCode = acCode,
+                    corridors = updatedCorridors,
+                    selectedCorridorId = chosenCorrId
                 )
             )
         }
     }
 
     fun selectAircraft(code: String) {
+        val db = _ui.value.db
         val d = _ui.value.dispatch
         val updatedItins = d.itineraries.toMutableList()
         val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
-        if (itin != null && d.selectedLegIndex in itin.legs.indices) {
+        val leg = itin?.legs?.getOrNull(d.selectedLegIndex)
+        val updatedCorridors = if (db != null && leg != null) {
+            val cruise = d.availableAircraft.firstOrNull { it.code == code }?.cruiseKmh
+                ?: db.aircraftByCode[code]?.cruiseKmh
+                ?: 820
+            AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = cruise)
+        } else d.corridors
+        val chosenCorrId = d.selectedCorridorId?.takeIf { cid -> updatedCorridors.any { it.id == cid } }
+            ?: updatedCorridors.firstOrNull()?.id
+        if (itin != null && leg != null && d.selectedLegIndex in itin.legs.indices) {
             val legs = itin.legs.toMutableList()
-            legs[d.selectedLegIndex] = legs[d.selectedLegIndex].copy(selectedAircraftCode = code)
+            legs[d.selectedLegIndex] = leg.copy(
+                selectedAircraftCode = code,
+                selectedCorridorId = chosenCorrId
+            )
             updatedItins[d.selectedItineraryIndex] = itin.copy(legs = legs)
         }
-        _ui.update { it.copy(dispatch = it.dispatch.copy(itineraries = updatedItins, selectedAircraftCode = code)) }
+        _ui.update {
+            it.copy(
+                dispatch = it.dispatch.copy(
+                    itineraries = updatedItins,
+                    selectedAircraftCode = code,
+                    corridors = updatedCorridors,
+                    selectedCorridorId = chosenCorrId
+                )
+            )
+        }
     }
 
     fun selectCorridor(id: String) {
+        val db = _ui.value.db
         val d = _ui.value.dispatch
         val updatedItins = d.itineraries.toMutableList()
         val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
-        if (itin != null && d.selectedLegIndex in itin.legs.indices) {
+        val leg = itin?.legs?.getOrNull(d.selectedLegIndex)
+        val targetCorr = d.corridors.firstOrNull { it.id == id }
+        val carrierCode = d.selectedCarrierCode ?: leg?.selectedCarrier
+
+        val fleet = if (db != null && leg != null && carrierCode != null && targetCorr != null) {
+            AviationEngine.getAircraftForCarrierAndRoute(
+                db, carrierCode, leg.origin, leg.dest,
+                routeDistanceKm = targetCorr.totalKm.toDouble()
+            )
+        } else d.availableAircraft
+        val prevAc = d.selectedAircraftCode
+        val nextAc = prevAc?.takeIf { code -> fleet.any { it.code == code } } ?: fleet.firstOrNull()?.code
+        val prevCruise = prevAc?.let { db?.aircraftByCode?.get(it)?.cruiseKmh }
+        val nextCruise = nextAc?.let { code -> fleet.firstOrNull { it.code == code }?.cruiseKmh }
+        val updatedCorridors = if (db != null && leg != null && nextCruise != null && nextCruise != prevCruise) {
+            AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = nextCruise)
+        } else d.corridors
+        val chosenCorrId = id.takeIf { cid -> updatedCorridors.any { it.id == cid } } ?: updatedCorridors.firstOrNull()?.id
+
+        if (itin != null && leg != null && d.selectedLegIndex in itin.legs.indices) {
             val legs = itin.legs.toMutableList()
-            legs[d.selectedLegIndex] = legs[d.selectedLegIndex].copy(selectedCorridorId = id)
+            legs[d.selectedLegIndex] = leg.copy(
+                selectedCorridorId = chosenCorrId,
+                selectedAircraftCode = nextAc
+            )
             updatedItins[d.selectedItineraryIndex] = itin.copy(legs = legs)
         }
-        _ui.update { it.copy(dispatch = it.dispatch.copy(itineraries = updatedItins, selectedCorridorId = id)) }
+        _ui.update {
+            it.copy(
+                dispatch = it.dispatch.copy(
+                    itineraries = updatedItins,
+                    availableAircraft = fleet,
+                    selectedAircraftCode = nextAc,
+                    corridors = updatedCorridors,
+                    selectedCorridorId = chosenCorrId
+                )
+            )
+        }
     }
 
     fun selectSeat(seat: String) {
@@ -614,15 +720,27 @@ class FocusFlightViewModel(
             val sched = if (idx == d.selectedLegIndex) schedList.getOrElse(d.selectedScheduleIndex) { schedList.first() }
             else leg.selectedSchedule ?: schedList.first()
 
-            val fleet = if (idx == d.selectedLegIndex && d.availableAircraft.isNotEmpty()) d.availableAircraft
-            else AviationEngine.getAircraftForCarrierAndRoute(db, carrierCode, leg.origin, leg.dest)
-            val acCode = if (idx == d.selectedLegIndex) d.selectedAircraftCode ?: sched.aircraftCode else leg.selectedAircraftCode ?: sched.aircraftCode
-            val aircraft = fleet.firstOrNull { it.code == acCode } ?: db.aircraftByCode[acCode] ?: fleet.first()
-
-            val corridors = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
+            val initialCorridors = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
             else AviationEngine.planCorridors(db, leg.origin, leg.dest)
             val targetCorrId = if (idx == d.selectedLegIndex) d.selectedCorridorId else leg.selectedCorridorId
-            val corr = corridors.firstOrNull { it.id == targetCorrId } ?: corridors.first()
+            val initialCorr = initialCorridors.firstOrNull { it.id == targetCorrId } ?: initialCorridors.first()
+
+            val fleet = if (idx == d.selectedLegIndex && d.availableAircraft.isNotEmpty()) d.availableAircraft
+            else AviationEngine.getAircraftForCarrierAndRoute(
+                db, carrierCode, leg.origin, leg.dest,
+                routeDistanceKm = initialCorr.totalKm.toDouble()
+            )
+            val acCode = if (idx == d.selectedLegIndex) d.selectedAircraftCode ?: sched.aircraftCode else leg.selectedAircraftCode ?: sched.aircraftCode
+            val aircraft = fleet.firstOrNull { it.code == acCode }
+                ?: fleet.firstOrNull()
+                ?: db.aircraftByCode[acCode]!!
+
+            val corr = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) {
+                initialCorr
+            } else {
+                val recomputed = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = aircraft.cruiseKmh)
+                recomputed.firstOrNull { it.id == initialCorr.id } ?: recomputed.first()
+            }
 
             AviationEngine.buildFlightPlan(
                 origin = leg.origin,
@@ -1497,7 +1615,10 @@ class FocusFlightViewModel(
             lat = curTel.lat,
             lon = curTel.lon
         )
-        val divertCorridor = AviationEngine.planCorridors(db, virtualOrigin, candidate.airport).first()
+        val divertCorridor = AviationEngine.planCorridors(
+            db, virtualOrigin, candidate.airport,
+            cruiseKmh = currentPlan.aircraft.cruiseKmh
+        ).first()
         val divertPlan = AviationEngine.buildFlightPlan(
             origin = currentPlan.origin,
             dest = candidate.airport,
@@ -1644,7 +1765,6 @@ class FocusFlightViewModel(
             db.routes[landedAirport.iata]?.keys
                 ?.mapNotNull { db.airportByIata[it] }
                 ?.maxByOrNull { it.hubScore }
-                ?: db.airportByIata[st.account.homeBase]
         } else null
 
         _ui.update {
@@ -1872,7 +1992,6 @@ class FocusFlightViewModel(
                     db.routes[baseAp.iata]?.keys
                         ?.mapNotNull { db.airportByIata[it] }
                         ?.maxByOrNull { it.hubScore }
-                        ?: db.airportByIata["NRT"]
                 } else curDest
                 _ui.update { it.copy(dispatch = it.dispatch.copy(origin = baseAp, dest = nextDest)) }
                 refreshFeaturedDestinations()
@@ -2116,12 +2235,9 @@ class FocusFlightViewModel(
                     ?.mapNotNull { db.airportByIata[it] }
                     ?.maxByOrNull { it.hubScore }
                     ?.iata
-            } ?: "TPE"
+            }
         }
-        val dest = db.airportByIata[destCode]
-            ?.takeIf { it.iata != orig?.iata }
-            ?: db.airportByIata["NRT"]?.takeIf { it.iata != orig?.iata }
-            ?: db.airportByIata["TPE"]
+        val dest = destCode?.let { db.airportByIata[it] }?.takeIf { it.iata != orig?.iata }
 
         _ui.update {
             it.copy(
