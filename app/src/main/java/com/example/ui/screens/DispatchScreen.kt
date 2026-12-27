@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -49,6 +49,7 @@ import kotlin.math.roundToInt
 fun DispatchScreen(
     ui: FocusFlightUiState,
     vm: FocusFlightViewModel,
+    isActiveTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val db = ui.db ?: return
@@ -117,14 +118,24 @@ fun DispatchScreen(
     }
     val isOriginLocked = ui.account.locationLocked
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    val dispatchListState = rememberLazyListState()
+
+    LazyColumn(
+        state = dispatchListState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "dispatch_content") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // 1. ROUTE & DURATION PICKER
         IosGlassCard {
             SectionHeader(
@@ -1498,10 +1509,12 @@ fun DispatchScreen(
                 )
             }
         }
+        }
+        }
     }
 
     // Reset Location Confirmation Dialog
-    if (showResetLocConfirm) {
+    if (isActiveTab && showResetLocConfirm) {
         AlertDialog(
             onDismissRequest = { showResetLocConfirm = false },
             containerColor = palette.sheetBg,
@@ -1529,7 +1542,7 @@ fun DispatchScreen(
     }
 
     // Airport Search ModalBottomSheet
-    if (searchMode != null) {
+    if (isActiveTab && searchMode != null) {
         val isOrigin = searchMode == "origin"
         AirportSearchSheet(
             db = db,
@@ -1546,7 +1559,7 @@ fun DispatchScreen(
     }
 
     // Boarding Pass Preview Sheet
-    if (d.showBoardingPassSheet && d.boardingPassPlans.isNotEmpty()) {
+    if (isActiveTab && d.showBoardingPassSheet && d.boardingPassPlans.isNotEmpty()) {
         BoardingPassSheet(
             plans = d.boardingPassPlans,
             activeLegIdx = d.boardingPassLegIdx,
@@ -1575,7 +1588,7 @@ fun DispatchScreen(
     }
 
     // Polite Deferred Notification Permission Rationale (only before first departure on Android 13+)
-    if (showNotifRationale) {
+    if (isActiveTab && showNotifRationale) {
         AlertDialog(
             onDismissRequest = { showNotifRationale = false },
             containerColor = palette.sheetBg,

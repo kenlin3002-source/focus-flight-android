@@ -58,7 +58,8 @@ fun Globe3DCanvas(
     interactive: Boolean = true,
     showControls: Boolean = true,
     initialAutoRotate: Boolean = true,
-    hudStatsText: String? = null
+    hudStatsText: String? = null,
+    isActive: Boolean = true
 ) {
     val textMeasurer = rememberTextMeasurer()
     val palette = LocalLiquidPalette.current
@@ -105,17 +106,26 @@ fun Globe3DCanvas(
         }.take(48)
     }
 
-    // VSync frame loop (60/120Hz smooth delta timing)
-    LaunchedEffect(autoRotate, isTouching) {
+    // Precompute unit-sphere 3D coastline vectors & O(1) bounding-cone culling once per polygon list
+    val precomputedPolygons = remember(worldPolygons) {
+        buildGlobeCoastPolygons(worldPolygons)
+    }
+
+    // VSync frame loop (60/120Hz smooth delta timing; pauses cleanly when inactive or settled)
+    LaunchedEffect(isActive, autoRotate, isTouching, targetLon, targetLat, targetZoom) {
+        if (!isActive) return@LaunchedEffect
         var lastNanos = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
             val dt = ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
             lastNanos = now
 
+            var needsMoreFrames = autoRotate || isTouching
+
             // Smooth zoom easing
             if (abs(targetZoom - zoom) > 0.002f) {
                 zoom += ((targetZoom - zoom) * (1.0 - exp(-10.0 * dt))).toFloat()
+                needsMoreFrames = true
             }
 
             if (!isTouching) {
@@ -130,6 +140,8 @@ fun Globe3DCanvas(
                     if (abs(dLon) < 0.2 && abs(dLat) < 0.2) {
                         targetLon = null
                         targetLat = null
+                    } else {
+                        needsMoreFrames = true
                     }
                 } else if (abs(velLon) > 0.015 || abs(velLat) > 0.015) {
                     rotLon = wrapDeg(rotLon + velLon * (dt * 60.0))
@@ -137,10 +149,13 @@ fun Globe3DCanvas(
                     val decay = 0.92.pow(dt * 60.0)
                     velLon *= decay
                     velLat *= decay
+                    needsMoreFrames = true
                 } else if (autoRotate) {
                     rotLon = wrapDeg(rotLon + 10.5 * dt)
                 }
             }
+
+            if (!needsMoreFrames) break
         }
     }
 
@@ -215,6 +230,12 @@ fun Globe3DCanvas(
             val lat0 = Math.toRadians(rotLat)
             val sinLat0 = sin(lat0)
             val cosLat0 = cos(lat0)
+            val sinLon0 = sin(lon0)
+            val cosLon0 = cos(lon0)
+            // View direction unit vector on the sphere
+            val viewX = cosLat0 * cosLon0
+            val viewY = cosLat0 * sinLon0
+            val viewZ = sinLat0
 
             fun project3D(latDeg: Double, lonDeg: Double, altScale: Float = 1.0f): Triple<Float, Float, Double> {
                 val phi = Math.toRadians(latDeg)
@@ -275,25 +296,57 @@ fun Globe3DCanvas(
                     drawPath(scratchPath, gratColor, style = Stroke(width = dp1 * 0.65f))
                 }
 
-                // Crisp Natural Earth landmasses & coastlines
-                for (poly in worldPolygons) {
+                // Crisp Natural Earth landmasses & coastlines (precomputed unit-sphere vectors + O(1) cone culling)
+                val minStepSq = if (!interactive) (1.5f * dp1) * (1.5f * dp1) else 0f
+                for (poly in precomputedPolygons) {
+                    if (viewX * poly.coneX + viewY * poly.coneY + viewZ * poly.coneZ < poly.cullThreshold) {
+                        continue
+                    }
                     scratchPath.reset()
                     var visibleCount = 0
                     var started = false
-                    for ((lon, lat) in poly) {
-                        val (px, py, z) = project3D(lat, lon)
+                    var lastX = 0f
+                    var lastY = 0f
+                    val n = poly.ux.size
+                    for (i in 0 until n) {
+                        val ux = poly.ux[i]
+                        val uy = poly.uy[i]
+                        val uz = poly.uz[i]
+                        val rx = ux * cosLon0 + uy * sinLon0
+                        val ry = -ux * sinLon0 + uy * cosLon0
+                        val z = sinLat0 * uz + cosLat0 * rx
+                        val x = ry
+                        val y = cosLat0 * uz - sinLat0 * rx
+                        val px = cx + (x * radius).toFloat()
+                        val py = cy - (y * radius).toFloat()
                         if (z > -0.02) {
                             visibleCount++
-                            if (!started) { scratchPath.moveTo(px, py); started = true }
-                            else scratchPath.lineTo(px, py)
+                            if (!started) {
+                                scratchPath.moveTo(px, py)
+                                lastX = px
+                                lastY = py
+                                started = true
+                            } else if (minStepSq <= 0f || i == n - 1 || ((px - lastX) * (px - lastX) + (py - lastY) * (py - lastY)) >= minStepSq) {
+                                scratchPath.lineTo(px, py)
+                                lastX = px
+                                lastY = py
+                            }
                         } else {
                             val dx = px - cx
                             val dy = py - cy
                             val dist = hypot(dx, dy).coerceAtLeast(1f)
                             val hx = cx + (dx / dist) * (radius * 1.02f)
                             val hy = cy + (dy / dist) * (radius * 1.02f)
-                            if (!started) { scratchPath.moveTo(hx, hy); started = true }
-                            else scratchPath.lineTo(hx, hy)
+                            if (!started) {
+                                scratchPath.moveTo(hx, hy)
+                                lastX = hx
+                                lastY = hy
+                                started = true
+                            } else {
+                                scratchPath.lineTo(hx, hy)
+                                lastX = hx
+                                lastY = hy
+                            }
                         }
                     }
                     if (visibleCount >= 2) {
@@ -498,4 +551,94 @@ private fun wrapDeg(d: Double): Double {
     while (x > 180.0) x -= 360.0
     while (x < -180.0) x += 360.0
     return x
+}
+
+internal class GlobeCoastPolygon(
+    val ux: DoubleArray,
+    val uy: DoubleArray,
+    val uz: DoubleArray,
+    val coneX: Double,
+    val coneY: Double,
+    val coneZ: Double,
+    val cullThreshold: Double
+)
+
+internal fun buildGlobeCoastPolygons(
+    worldPolygons: List<List<Pair<Double, Double>>>
+): List<GlobeCoastPolygon> {
+    if (worldPolygons.isEmpty()) return emptyList()
+    val out = ArrayList<GlobeCoastPolygon>(worldPolygons.size)
+    for (poly in worldPolygons) {
+        val n = poly.size
+        if (n < 2) continue
+        val ux = DoubleArray(n)
+        val uy = DoubleArray(n)
+        val uz = DoubleArray(n)
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        for (i in 0 until n) {
+            val (lonDeg, latDeg) = poly[i]
+            val phi = Math.toRadians(latDeg)
+            val lam = Math.toRadians(lonDeg)
+            val cosPhi = cos(phi)
+            val x = cosPhi * cos(lam)
+            val y = cosPhi * sin(lam)
+            val z = sin(phi)
+            ux[i] = x
+            uy[i] = y
+            uz[i] = z
+            sx += x
+            sy += y
+            sz += z
+        }
+        val norm = sqrt(sx * sx + sy * sy + sz * sz)
+        val cx: Double
+        val cy: Double
+        val cz: Double
+        val cullThreshold: Double
+        if (norm < 1e-6) {
+            cx = 0.0
+            cy = 0.0
+            cz = 1.0
+            cullThreshold = -1.1
+        } else {
+            cx = sx / norm
+            cy = sy / norm
+            cz = sz / norm
+            var minDot = 1.0
+            for (i in 0 until n) {
+                val d = cx * ux[i] + cy * uy[i] + cz * uz[i]
+                if (d < minDot) minDot = d
+            }
+            // Large continents (>= 90 deg half-angle, e.g. Eurasia / Antarctica) must never be culled
+            cullThreshold = if (minDot <= 0.0) {
+                -1.1
+            } else {
+                val sinRadius = sqrt((1.0 - minDot * minDot).coerceIn(0.0, 1.0))
+                -sinRadius - 0.08
+            }
+        }
+        out.add(GlobeCoastPolygon(ux, uy, uz, cx, cy, cz, cullThreshold))
+    }
+    return out
+}
+
+internal fun projectGlobeUnitVector(
+    ux: Double,
+    uy: Double,
+    uz: Double,
+    lat0Rad: Double,
+    lon0Rad: Double
+): Triple<Double, Double, Double> {
+    val sinLat0 = sin(lat0Rad)
+    val cosLat0 = cos(lat0Rad)
+    val sinLon0 = sin(lon0Rad)
+    val cosLon0 = cos(lon0Rad)
+    val rx = ux * cosLon0 + uy * sinLon0
+    val ry = -ux * sinLon0 + uy * cosLon0
+    val z = sinLat0 * uz + cosLat0 * rx
+    val x = ry
+    val y = cosLat0 * uz - sinLat0 * rx
+    return Triple(x, y, z)
 }

@@ -414,11 +414,10 @@ fun <T> IosSegmentedControl(
     var containerWidthPx by remember { mutableIntStateOf(0) }
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val paddingPx = with(density) { 4.dp.toPx() }
-    val segWidthDp = with(density) {
-        ((containerWidthPx - paddingPx * 2) / options.size.coerceAtLeast(1)).coerceAtLeast(0f).toDp()
-    }
-    val indicatorOffset by animateDpAsState(
-        targetValue = segWidthDp * selectedIndex,
+    val segWidthPx = ((containerWidthPx - paddingPx * 2) / options.size.coerceAtLeast(1)).coerceAtLeast(0f)
+    val segWidthDp = with(density) { segWidthPx.toDp() }
+    val indicatorOffsetPx by animateFloatAsState(
+        targetValue = segWidthPx * selectedIndex,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = Spring.StiffnessMedium
@@ -438,7 +437,7 @@ fun <T> IosSegmentedControl(
         if (segWidthDp > 0.dp) {
             Box(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
+                    .graphicsLayer { translationX = indicatorOffsetPx }
                     .width(segWidthDp)
                     .fillMaxHeight()
                     .then(
@@ -506,12 +505,13 @@ fun IosToggleSwitch(
 ) {
     val palette = LocalLiquidPalette.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.accent else if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f),
         label = "iosToggleTrack"
     )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
+    val thumbOffsetPx by animateFloatAsState(
+        targetValue = with(density) { (if (checked) 22.dp else 2.dp).toPx() },
         animationSpec = spring(
             dampingRatio = 0.82f,
             stiffness = Spring.StiffnessMedium
@@ -543,7 +543,7 @@ fun IosToggleSwitch(
             Box(
                 modifier = Modifier
                     .padding(top = 2.dp)
-                    .offset(x = thumbOffset)
+                    .graphicsLayer { translationX = thumbOffsetPx }
                     .size(26.dp)
                     .shadow(2.dp, CircleShape)
                     .clip(CircleShape)

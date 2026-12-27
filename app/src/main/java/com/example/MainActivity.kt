@@ -10,19 +10,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,15 +54,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -141,8 +145,8 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
         var topBarLogoBounds by remember { mutableStateOf<Rect?>(null) }
 
         // Keep system status/navigation bar icon contrast strictly matched to Dark/Light mode
-        SideEffect {
-            val useDarkChrome = palette.isDark || showLaunchSplash
+        val useDarkChrome = palette.isDark || showLaunchSplash
+        LaunchedEffect(activity, useDarkChrome) {
             activity?.enableEdgeToEdge(
                 statusBarStyle = if (useDarkChrome) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -321,34 +325,87 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                         if (ui.isFlying) {
                                             CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
                                         } else {
-                                            AnimatedContent(
-                                                targetState = ui.activeTab,
-                                                transitionSpec = {
-                                                    fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                                                },
-                                                label = "mainTabTransition"
-                                            ) { tab ->
-                                                when (tab) {
-                                                    MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                                    MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                                    MainTab.EXPLORE -> ExploreHubScreen(
-                                                        ui = ui,
-                                                        vm = vm,
-                                                        onExportJsonClick = {
-                                                            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
-                                                            exportLauncher.launch("seat31f-backup-$stamp.json")
-                                                        },
-                                                        onImportMergeClick = {
-                                                            pendingImportReplace = false
-                                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                        },
-                                                        onImportReplaceClick = {
-                                                            pendingImportReplace = true
-                                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                        },
-                                                        onOpenAboutClick = { showAboutModal = true },
-                                                        modifier = constrainedModifier
-                                                    )
+                                            val visitedTabs = remember { mutableStateListOf(ui.activeTab) }
+                                            LaunchedEffect(ui.activeTab) {
+                                                if (ui.activeTab !in visitedTabs) {
+                                                    visitedTabs.add(ui.activeTab)
+                                                }
+                                            }
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                                visitedTabs.forEach { tab ->
+                                                    key(tab) {
+                                                        val isActive = tab == ui.activeTab
+                                                        val tabAlpha by animateFloatAsState(
+                                                            targetValue = if (isActive) 1f else 0f,
+                                                            animationSpec = tween(durationMillis = 160),
+                                                            label = "keepAliveTabAlpha_${tab.name}"
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .zIndex(if (isActive) 1f else -1f)
+                                                                .graphicsLayer { alpha = tabAlpha }
+                                                                .layout { measurable, constraints ->
+                                                                    val placeable = measurable.measure(constraints)
+                                                                    layout(placeable.width, placeable.height) {
+                                                                        if (isActive || tabAlpha > 0f) {
+                                                                            placeable.placeRelative(0, 0)
+                                                                        }
+                                                                    }
+                                                                }
+                                                                .then(
+                                                                    if (!isActive) {
+                                                                        Modifier
+                                                                            .clearAndSetSemantics {}
+                                                                            .pointerInput(Unit) {
+                                                                                awaitPointerEventScope {
+                                                                                    while (true) {
+                                                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                                        event.changes.forEach { it.consume() }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    } else {
+                                                                        Modifier
+                                                                    }
+                                                                ),
+                                                            contentAlignment = Alignment.TopCenter
+                                                        ) {
+                                                            when (tab) {
+                                                                MainTab.DISPATCH -> DispatchScreen(
+                                                                    ui = ui,
+                                                                    vm = vm,
+                                                                    isActiveTab = isActive,
+                                                                    modifier = constrainedModifier
+                                                                )
+                                                                MainTab.LOGBOOK -> LogbookScreen(
+                                                                    ui = ui,
+                                                                    vm = vm,
+                                                                    isActiveTab = isActive,
+                                                                    modifier = constrainedModifier
+                                                                )
+                                                                MainTab.EXPLORE -> ExploreHubScreen(
+                                                                    ui = ui,
+                                                                    vm = vm,
+                                                                    onExportJsonClick = {
+                                                                        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
+                                                                        exportLauncher.launch("seat31f-backup-$stamp.json")
+                                                                    },
+                                                                    onImportMergeClick = {
+                                                                        pendingImportReplace = false
+                                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                                    },
+                                                                    onImportReplaceClick = {
+                                                                        pendingImportReplace = true
+                                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                                    },
+                                                                    onOpenAboutClick = { showAboutModal = true },
+                                                                    isActiveTab = isActive,
+                                                                    modifier = constrainedModifier
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -497,6 +554,20 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                 }
                             }
                         }
+                    }
+
+                    // Hoisted single TicketDetailSheet (prevents duplicate dialogs when Logbook & Explore are both kept alive)
+                    val selectedTicket = ui.selectedTicketDetail
+                    if (selectedTicket != null && !ui.isFlying) {
+                        com.example.ui.screens.TicketDetailSheet(
+                            record = selectedTicket,
+                            tags = ui.account.tags,
+                            lang = ui.lang,
+                            db = ui.db,
+                            onDismiss = { vm.dismissTicketDetail() },
+                            onSave = { vm.updateFlightRecord(it) },
+                            onDelete = { vm.deleteFlightRecord(selectedTicket.id) }
+                        )
                     }
 
                     // Floating Snackbar neatly cleared above dock
@@ -743,11 +814,10 @@ internal fun IosLiquidFloatingTabBar(
     )
     val selectedIdx = tabs.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
     val padPx = with(density) { 5.dp.toPx() }
-    val slotWidthDp = with(density) {
-        ((barWidthPx - padPx * 2) / 3f).coerceAtLeast(0f).toDp()
-    }
-    val indicatorOffset by animateDpAsState(
-        targetValue = slotWidthDp * selectedIdx,
+    val slotWidthPx = ((barWidthPx - padPx * 2) / 3f).coerceAtLeast(0f)
+    val slotWidthDp = with(density) { slotWidthPx.toDp() }
+    val indicatorOffsetPx by animateFloatAsState(
+        targetValue = slotWidthPx * selectedIdx,
         animationSpec = spring(
             dampingRatio = 0.76f,
             stiffness = Spring.StiffnessMedium
@@ -780,7 +850,7 @@ internal fun IosLiquidFloatingTabBar(
         if (slotWidthDp > 0.dp) {
             Box(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
+                    .graphicsLayer { translationX = indicatorOffsetPx }
                     .width(slotWidthDp)
                     .fillMaxHeight()
                     .clip(CircleShape)
