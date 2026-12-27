@@ -97,7 +97,7 @@ fun ExploreSettingsSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 104.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SubViewHeader(
