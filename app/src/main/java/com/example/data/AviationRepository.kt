@@ -138,9 +138,7 @@ class AviationRepository(private val context: Context) {
     }
 
     private fun listBundledVisualAssets(): Pair<Set<String>, Set<String>> {
-        val rawAircraftFiles = runCatching {
-            context.assets.list("aircraft")?.map { it.lowercase() } ?: emptyList()
-        }.getOrDefault(emptyList())
+        val rawAircraftFiles = collectRelativeAssetFiles("aircraft", prefix = "")
         val aircraftFiles = resolvePreferredAircraftAssets(rawAircraftFiles)
 
         val logoFiles = runCatching {
@@ -153,26 +151,61 @@ class AviationRepository(private val context: Context) {
         return aircraftFiles to logoFiles
     }
 
+    private fun collectRelativeAssetFiles(assetRoot: String, prefix: String): List<String> {
+        val dirPath = if (prefix.isEmpty()) assetRoot else "$assetRoot/$prefix"
+        val entries = runCatching { context.assets.list(dirPath)?.toList() ?: emptyList() }
+            .getOrDefault(emptyList())
+        if (entries.isEmpty()) return emptyList()
+
+        val found = ArrayList<String>(entries.size)
+        for (entry in entries) {
+            val rel = if (prefix.isEmpty()) entry else "$prefix/$entry"
+            val lower = entry.lowercase()
+            if (lower.endsWith(".webp") || lower.endsWith(".png")) {
+                found.add(rel)
+            } else if (!lower.contains('.')) {
+                found.addAll(collectRelativeAssetFiles(assetRoot, rel))
+            }
+        }
+        return found
+    }
+
     internal companion object {
+        val KNOWN_AIRCRAFT_ASSET_DIRS: List<String> = listOf(
+            "commercial",
+            "private",
+            "military/fighter",
+            "military/transport"
+        )
+
         /**
-         * Scans aircraft filenames (`.webp` / `.png`) and keeps `.webp` when both extensions
-         * exist for the same stem, enabling zero-code WebP migration and hot-swap assets.
+         * Scans aircraft filenames or categorized relative paths (`.webp` / `.png`) under
+         * `assets/aircraft/` and keeps `.webp` when both extensions exist for the same
+         * directory + stem, preserving backward compatibility with legacy root-level PNGs.
          */
         fun resolvePreferredAircraftAssets(entries: Iterable<String>): Set<String> {
-            val preferredByStem = LinkedHashMap<String, String>()
+            val preferredByDirAndStem = LinkedHashMap<String, String>()
             for (raw in entries) {
-                val name = raw.trim().lowercase()
-                val isWebp = name.endsWith(".webp")
-                val isPng = name.endsWith(".png")
+                val normalized = raw.trim()
+                    .replace('\\', '/')
+                    .removePrefix("./")
+                    .removePrefix("/")
+                    .lowercase()
+                if (normalized.isEmpty()) continue
+                val isWebp = normalized.endsWith(".webp")
+                val isPng = normalized.endsWith(".png")
                 if (!isWebp && !isPng) continue
-                val stem = name.substringBeforeLast('.')
+                val dir = if ('/' in normalized) normalized.substringBeforeLast('/') else ""
+                val fileName = normalized.substringAfterLast('/')
+                val stem = fileName.substringBeforeLast('.')
                 if (stem.isEmpty()) continue
-                val existing = preferredByStem[stem]
+                val key = "$dir/$stem"
+                val existing = preferredByDirAndStem[key]
                 if (existing == null || (isWebp && !existing.endsWith(".webp"))) {
-                    preferredByStem[stem] = name
+                    preferredByDirAndStem[key] = normalized
                 }
             }
-            return preferredByStem.values.toSet()
+            return preferredByDirAndStem.values.toSet()
         }
     }
 

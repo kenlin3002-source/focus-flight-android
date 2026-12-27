@@ -11,6 +11,42 @@ object AviationEngine {
     private const val EARTH_RADIUS_KM = 6371.0088
     private const val KM_TO_NM = 0.5399568
 
+    const val PRIVATE_CHARTER_IATA = "PVT"
+    const val PRIVATE_CHARTER_SEAT = "VIP"
+    const val PRIVATE_RANGE_SAFETY_FACTOR = 0.92
+    const val TECH_STOP_MIN_MIN = 30
+    const val TECH_STOP_MAX_MIN = 45
+
+    val PRIVATE_CHARTER_AIRLINE = Airline(
+        iata = PRIVATE_CHARTER_IATA,
+        icao = "PVT",
+        name = "Private Charter",
+        zh = "私人包機",
+        iso = "",
+        region = "GLOBAL",
+        routeCount = 0,
+        color = "#77C9DC",
+        fleet = emptyList(),
+        intlCapable = true,
+        alliance = "",
+        ticketPrefix = "000",
+        regPrefix = "N"
+    )
+
+    private val CURATED_PRIVATE_REGS: Map<String, String> = mapOf(
+        "PC12" to "N120PC",
+        "PC24" to "N240PC",
+        "C208" to "N208CC",
+        "C25C" to "N525CJ",
+        "E55P" to "N300EP",
+        "CL35" to "N350CL",
+        "G650" to "N650GS",
+        "G700" to "N700GS",
+        "GL7T" to "N750GL"
+    )
+
+    private val LONG_RANGE_PRIVATE_PRIORITY = listOf("G650", "G700", "GL7T")
+
     private val FEATURED_HUBS = listOf(
         "TPE", "TSA", "KHH", "HND", "NRT", "KIX", "CTS", "ICN",
         "HKG", "SIN", "LHR", "JFK", "LAX", "AMS", "DXB", "SYD"
@@ -677,6 +713,439 @@ object AviationEngine {
     fun isAircraftWithinCorridorRange(aircraft: Aircraft, corridor: AirwayCorridor): Boolean =
         corridor.totalKm <= aircraft.maxRangeKm
 
+    fun effectiveMaxRangeKm(aircraft: Aircraft, safetyFactor: Double = PRIVATE_RANGE_SAFETY_FACTOR): Int {
+        val safeFactor = if (safetyFactor.isFinite()) safetyFactor.coerceIn(0.5, 1.0) else PRIVATE_RANGE_SAFETY_FACTOR
+        return max(1, (aircraft.maxRangeKm * safeFactor).roundToInt())
+    }
+
+    fun getPrivateFleet(db: AviationDatabase): List<Aircraft> =
+        getAircraftByRole(db, setOf(Aircraft.ROLE_PRIVATE))
+
+    fun generatePrivateTailRegistration(aircraftCode: String, originIata: String = "", destIata: String = ""): String {
+        val code = aircraftCode.trim().uppercase()
+        CURATED_PRIVATE_REGS[code]?.let { return it }
+        val letters = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+        val h = hashStr("PVT-$code-$originIata-$destIata")
+        return "N${100 + (h % 899)}${letters[h % letters.length]}${letters[(h / 7) % letters.length]}"
+    }
+
+    fun computeCharterBlockMin(distanceKm: Double, aircraft: Aircraft): Int {
+        val safeDist = if (distanceKm.isFinite()) max(10.0, distanceKm) else 10.0
+        val cruiseKmh = if (aircraft.cruiseKmh > 0) aircraft.cruiseKmh.toDouble() else 820.0
+        val groundMin = when {
+            safeDist < 250.0 -> 10
+            safeDist < 1200.0 -> 14
+            else -> 18
+        }
+        val airMin = ((safeDist / cruiseKmh) * 60.0 + 10.0).roundToInt()
+        return max(15, airMin + groundMin)
+    }
+
+    fun buildPrivateScheduleSlot(
+        origin: Airport,
+        dest: Airport,
+        aircraft: Aircraft,
+        blockMin: Int,
+        tailReg: String,
+        depHhMm: String = "09:00"
+    ): ScheduleSlot {
+        val safeBlockMin = max(15, blockMin)
+        val (arrStr, dayOff) = computeArrivalLocal(depHhMm, safeBlockMin, origin.tzOffset, dest.tzOffset)
+        return ScheduleSlot(
+            flightNumber = tailReg.take(24),
+            dep = depHhMm,
+            arr = arrStr,
+            dayOffset = dayOff,
+            aircraftCode = aircraft.code,
+            terminal = "FBO",
+            gate = "PVT",
+            isReal = false
+        )
+    }
+
+    fun recommendPrivateAircraft(
+        db: AviationDatabase,
+        origin: Airport,
+        dest: Airport,
+        preferredCode: String? = null,
+        corridorTotalKm: Int? = null
+    ): Aircraft? {
+        val fleet = getPrivateFleet(db)
+        if (fleet.isEmpty()) return null
+        val compatible = fleet.filter { isAircraftRouteRunwayCompatible(it, origin, dest) }
+        if (compatible.isEmpty()) return null
+
+        val pref = preferredCode?.trim()?.uppercase()
+        if (!pref.isNullOrBlank()) {
+            compatible.firstOrNull { it.code == pref }?.let { return it }
+        }
+
+        val distKm = corridorTotalKm?.takeIf { it > 0 }?.toDouble()
+            ?: haversineKm(origin.lat, origin.lon, dest.lat, dest.lon)
+        val nonstopCapable = compatible.filter { distKm <= effectiveMaxRangeKm(it) }
+
+        if (nonstopCapable.isNotEmpty()) {
+            if (distKm >= 5500.0) {
+                for (code in LONG_RANGE_PRIVATE_PRIORITY) {
+                    nonstopCapable.firstOrNull { it.code == code }?.let { return it }
+                }
+                return nonstopCapable.maxByOrNull { it.maxRangeKm }
+            }
+            if (distKm >= 2600.0) {
+                for (code in listOf("CL35", "G650", "G700", "GL7T", "C25C", "PC24", "E55P")) {
+                    nonstopCapable.firstOrNull { it.code == code }?.let { return it }
+                }
+            }
+            if (origin.size == 1 || dest.size == 1) {
+                for (code in listOf("PC24", "E55P", "C25C", "PC12", "C208")) {
+                    nonstopCapable.firstOrNull { it.code == code }?.let { return it }
+                }
+            }
+            return nonstopCapable.firstOrNull { it.code == "CL35" }
+                ?: nonstopCapable.firstOrNull { it.code == "PC24" }
+                ?: nonstopCapable.firstOrNull { it.code == "G650" }
+                ?: nonstopCapable.minByOrNull { it.maxRangeKm }
+        }
+
+        // Ultra-long route exceeding compatible fleet: prefer longest-range jet to minimize tech stops
+        for (code in LONG_RANGE_PRIVATE_PRIORITY) {
+            compatible.firstOrNull { it.code == code }?.let { return it }
+        }
+        return compatible.maxByOrNull { it.maxRangeKm }
+    }
+
+    /**
+     * Global destination discovery for Private Charter based purely on real aircraft cruise speed
+     * and runway size compatibility across all airports in the dataset (no Scenic Loop).
+     */
+    fun featuredDestinationsPrivate(
+        db: AviationDatabase,
+        originIata: String,
+        aircraft: Aircraft,
+        targetMinutes: Int,
+        limit: Int = 12
+    ): List<FeaturedDest> {
+        if (limit <= 0) return emptyList()
+        val origCode = originIata.trim().uppercase()
+        val origin = db.airportByIata[origCode] ?: return emptyList()
+        if (!isAircraftRunwayCompatible(aircraft, origin)) return emptyList()
+
+        val safeTarget = targetMinutes.coerceIn(15, 1440)
+        val windowRange = durationWindowRange(safeTarget)
+        val safeRangeKm = effectiveMaxRangeKm(aircraft).toDouble()
+
+        val inWindow = ArrayList<FeaturedDest>()
+        val fallbacks = ArrayList<FeaturedDest>()
+
+        for (ap in db.airports) {
+            if (ap.iata == origCode) continue
+            if (!isAircraftRunwayCompatible(aircraft, ap)) continue
+            val distKm = haversineKm(origin.lat, origin.lon, ap.lat, ap.lon)
+            if (distKm < 25.0) continue
+
+            val needsTechStop = distKm > safeRangeKm
+            val estBlockMin = computeCharterBlockMin(distKm, aircraft) + if (needsTechStop) 38 else 0
+            val diff = abs(estBlockMin - safeTarget)
+            val rangePenalty = if (needsTechStop) 220.0 else 0.0
+            val foreignVariety = if (ap.iso != origin.iso && safeTarget >= 90) 20.0 else 0.0
+            val score = 1000.0 - diff * 10.0 + ap.hubScore * 0.65 + foreignVariety - rangePenalty
+
+            val item = FeaturedDest(
+                origin = origin,
+                dest = ap,
+                blockMin = estBlockMin,
+                carriers = listOf(PRIVATE_CHARTER_IATA),
+                isSiblingOrigin = false,
+                isConnecting = needsTechStop,
+                viaIata = null,
+                score = score,
+                isClosestFallback = false,
+                isPrivateCharter = true,
+                techStopIata = if (needsTechStop) "TECH" else null
+            )
+            if (estBlockMin in windowRange) {
+                inWindow.add(item)
+            } else {
+                fallbacks.add(item)
+            }
+        }
+
+        val primaryPool = if (inWindow.isNotEmpty()) {
+            inWindow.sortedByDescending { it.score }
+        } else {
+            fallbacks.sortedWith(
+                compareBy<FeaturedDest> { abs(it.blockMin - safeTarget) }
+                    .thenBy { if (it.isConnecting) 1 else 0 }
+                    .thenByDescending { it.score }
+            ).map { it.copy(isClosestFallback = true) }
+        }
+
+        // Balance country/region diversity so hubs from one dense region don't crowd out the entire row
+        val chosen = ArrayList<FeaturedDest>(limit)
+        val perIsoCount = HashMap<String, Int>()
+        val overflow = ArrayList<FeaturedDest>()
+        for (cand in primaryPool) {
+            if (chosen.size >= limit) break
+            val isoKey = cand.dest.iso.ifBlank { cand.dest.iata }
+            val count = perIsoCount[isoKey] ?: 0
+            if (count < 2) {
+                chosen.add(cand)
+                perIsoCount[isoKey] = count + 1
+            } else {
+                overflow.add(cand)
+            }
+        }
+        for (extra in overflow) {
+            if (chosen.size >= limit) break
+            chosen.add(extra)
+        }
+        return chosen
+    }
+
+    private fun computeTechStopDurationMin(seed: String): Int {
+        val span = TECH_STOP_MAX_MIN - TECH_STOP_MIN_MIN + 1
+        return TECH_STOP_MIN_MIN + (hashStr("TECHSTOP-$seed") % span)
+    }
+
+    private fun buildTechStopFilterBox(origin: Airport, dest: Airport, padDeg: Double): Triple<Double, Double, Boolean> {
+        var minLat = min(origin.lat, dest.lat)
+        var maxLat = max(origin.lat, dest.lat)
+        var crossesPolar = maxLat > 65.0 || minLat < -65.0
+        for (i in 1..7) {
+            val (lat, _) = slerpLatLon(origin.lat, origin.lon, dest.lat, dest.lon, i / 8.0)
+            if (lat < minLat) minLat = lat
+            if (lat > maxLat) maxLat = lat
+            if (abs(lat) > 65.0) crossesPolar = true
+        }
+        return Triple(
+            (minLat - padDeg).coerceAtLeast(-90.0),
+            (maxLat + padDeg).coerceAtMost(90.0),
+            crossesPolar
+        )
+    }
+
+    private fun buildCharterLeg(
+        origin: Airport,
+        dest: Airport,
+        aircraft: Aircraft,
+        corridor: AirwayCorridor,
+        tailReg: String,
+        depHhMm: String
+    ): Pair<ItineraryLeg, Int> {
+        val baseBlockMin = computeCharterBlockMin(corridor.greatCircleKm.toDouble(), aircraft)
+        val totalLegMin = (baseBlockMin.toLong() + corridor.windMin + corridor.distDeltaMin)
+            .coerceIn(15L, 3000L).toInt()
+        val slot = buildPrivateScheduleSlot(origin, dest, aircraft, totalLegMin, tailReg, depHhMm)
+        val leg = ItineraryLeg(
+            origin = origin,
+            dest = dest,
+            blockMin = baseBlockMin,
+            carriers = listOf(PRIVATE_CHARTER_IATA),
+            selectedCarrier = PRIVATE_CHARTER_IATA,
+            selectedSchedule = slot,
+            selectedAircraftCode = aircraft.code,
+            selectedCorridorId = corridor.id
+        )
+        return leg to totalLegMin
+    }
+
+    /**
+     * Plans a point-to-point Private Charter itinerary between any two runway-compatible airports
+     * using real ATS/VOR/great-circle corridors. Automatically computes 1- or 2-stop Tech Stop
+     * refueling airports (30-45m ground turnaround) when the direct corridor exceeds the aircraft's
+     * safe fuel range (`maxRangeKm * 0.92`).
+     *
+     * Returns null only if origin/dest are identical or runway-incompatible with [aircraft].
+     */
+    fun planPrivateCharterItinerary(
+        db: AviationDatabase,
+        origin: Airport,
+        dest: Airport,
+        aircraft: Aircraft,
+        preferredCorridorId: String? = null
+    ): Itinerary? {
+        if (origin.iata == dest.iata) return null
+        if (!isAircraftRouteRunwayCompatible(aircraft, origin, dest)) return null
+
+        val safeRangeKm = effectiveMaxRangeKm(aircraft).toDouble()
+        val tailReg = generatePrivateTailRegistration(aircraft.code, origin.iata, dest.iata)
+        val directCorridors = planCorridors(db, origin, dest, cruiseKmh = aircraft.cruiseKmh)
+        val directCorridor = preferredCorridorId?.let { id ->
+            directCorridors.firstOrNull { it.id == id }
+        } ?: directCorridors.firstOrNull() ?: return null
+
+        if (directCorridor.totalKm <= safeRangeKm) {
+            val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, "09:00")
+            return Itinerary(
+                stops = 0,
+                legs = listOf(leg),
+                layovers = emptyList(),
+                totalBlockMin = legTotalMin,
+                totalAirMin = legTotalMin,
+                sameCarrier = true,
+                viaIatas = emptyList(),
+                sharedAlliance = "",
+                operationMode = OperationMode.CHARTER_PRIVATE,
+                isTechStop = false,
+                rangeExceeded = false,
+                rangeMarginKm = (safeRangeKm - directCorridor.totalKm).roundToInt()
+            )
+        }
+
+        val gcKm = max(10.0, haversineKm(origin.lat, origin.lon, dest.lat, dest.lon))
+        val latPad = (safeRangeKm / 111.0).coerceIn(10.0, 48.0)
+        val (latLo, latHi, crossesPolar) = buildTechStopFilterBox(origin, dest, latPad)
+        val compatibleAirports = db.airports.filter { ap ->
+            ap.iata != origin.iata &&
+                ap.iata != dest.iata &&
+                isAircraftRunwayCompatible(aircraft, ap) &&
+                (crossesPolar || ap.lat in latLo..latHi)
+        }
+
+        // 1. Attempt single Tech Stop along the great-circle corridor
+        val maxTotal1 = max(gcKm * 1.48, gcKm + 1400.0)
+        val singleCandidates = compatibleAirports.mapNotNull { stop ->
+            val d1 = haversineKm(origin.lat, origin.lon, stop.lat, stop.lon)
+            if (d1 < 80.0 || d1 > safeRangeKm) return@mapNotNull null
+            val d2 = haversineKm(stop.lat, stop.lon, dest.lat, dest.lon)
+            if (d2 < 80.0 || d2 > safeRangeKm) return@mapNotNull null
+            if (d1 + d2 > maxTotal1) return@mapNotNull null
+            val detour = (d1 + d2) - gcKm
+            val imbalance = abs(d1 - d2)
+            val score = detour * 1.4 + imbalance * 0.12 - stop.hubScore * 5.0 - stop.size * 60.0
+            Triple(stop, d1 + d2, score)
+        }.sortedBy { it.third }.take(14)
+
+        var bestOneStop: Itinerary? = null
+        var bestOneStopScore = Double.MAX_VALUE
+        for ((stop, _, prelimScore) in singleCandidates) {
+            val c1 = planCorridors(db, origin, stop, cruiseKmh = aircraft.cruiseKmh)
+                .minByOrNull { it.totalKm } ?: continue
+            if (c1.totalKm > safeRangeKm) continue
+            val c2 = planCorridors(db, stop, dest, cruiseKmh = aircraft.cruiseKmh)
+                .minByOrNull { it.totalKm } ?: continue
+            if (c2.totalKm > safeRangeKm) continue
+
+            val stopMin = computeTechStopDurationMin("${origin.iata}-${stop.iata}-${dest.iata}")
+            val (leg1, leg1Min) = buildCharterLeg(origin, stop, aircraft, c1, tailReg, "09:00")
+            val dep2Local = shiftHhMm(leg1.selectedSchedule?.arr ?: "12:00", stopMin)
+            val (leg2, leg2Min) = buildCharterLeg(stop, dest, aircraft, c2, tailReg, dep2Local)
+            val margin = min(safeRangeKm - c1.totalKm, safeRangeKm - c2.totalKm).roundToInt()
+            val totalDetour = (c1.totalKm + c2.totalKm) - gcKm
+            val finalScore = totalDetour * 1.3 + prelimScore * 0.2
+            if (finalScore < bestOneStopScore) {
+                bestOneStopScore = finalScore
+                bestOneStop = Itinerary(
+                    stops = 1,
+                    legs = listOf(leg1, leg2),
+                    layovers = listOf(stopMin),
+                    totalBlockMin = leg1Min + stopMin + leg2Min,
+                    totalAirMin = leg1Min + leg2Min,
+                    sameCarrier = true,
+                    viaIatas = listOf(stop.iata),
+                    sharedAlliance = "",
+                    operationMode = OperationMode.CHARTER_PRIVATE,
+                    isTechStop = true,
+                    rangeExceeded = false,
+                    rangeMarginKm = margin
+                )
+            }
+        }
+        if (bestOneStop != null) return bestOneStop
+
+        // 2. Attempt two Tech Stops (e.g., light business jet crossing North Atlantic / Eurasia)
+        val maxTotal2 = max(gcKm * 1.72, gcKm + 2200.0)
+        val fullRangePool = if (compatibleAirports.size < 200) {
+            db.airports.filter { ap ->
+                ap.iata != origin.iata && ap.iata != dest.iata && isAircraftRunwayCompatible(aircraft, ap)
+            }
+        } else compatibleAirports
+
+        val firstStopPool = fullRangePool.mapNotNull { s1 ->
+            val d1 = haversineKm(origin.lat, origin.lon, s1.lat, s1.lon)
+            if (d1 < 150.0 || d1 > safeRangeKm * 0.96) return@mapNotNull null
+            val rem = haversineKm(s1.lat, s1.lon, dest.lat, dest.lon)
+            if (rem >= gcKm * 0.96 || rem > safeRangeKm * 1.92) return@mapNotNull null
+            val progressScore = (gcKm - rem) - max(0.0, (d1 + rem) - gcKm) * 1.2 + s1.hubScore * 4.5 + s1.size * 50.0
+            Triple(s1, d1, progressScore)
+        }.sortedByDescending { it.third }.take(18)
+
+        var bestTwoStop: Itinerary? = null
+        var bestTwoStopScore = Double.MAX_VALUE
+        for ((s1, d1, _) in firstStopPool) {
+            val s2Candidates = fullRangePool.mapNotNull { s2 ->
+                if (s2.iata == s1.iata) return@mapNotNull null
+                val d2 = haversineKm(s1.lat, s1.lon, s2.lat, s2.lon)
+                if (d2 < 150.0 || d2 > safeRangeKm * 0.96) return@mapNotNull null
+                val d3 = haversineKm(s2.lat, s2.lon, dest.lat, dest.lon)
+                if (d3 < 150.0 || d3 > safeRangeKm * 0.96) return@mapNotNull null
+                val sumD = d1 + d2 + d3
+                if (sumD > maxTotal2) return@mapNotNull null
+                val score = (sumD - gcKm) * 1.5 - s2.hubScore * 3.5 - s2.size * 40.0
+                Triple(s2, sumD, score)
+            }.sortedBy { it.third }.take(6)
+
+            for ((s2, _, _) in s2Candidates) {
+                val c1 = planCorridors(db, origin, s1, cruiseKmh = aircraft.cruiseKmh)
+                    .minByOrNull { it.totalKm } ?: continue
+                if (c1.totalKm > safeRangeKm) continue
+                val c2 = planCorridors(db, s1, s2, cruiseKmh = aircraft.cruiseKmh)
+                    .minByOrNull { it.totalKm } ?: continue
+                if (c2.totalKm > safeRangeKm) continue
+                val c3 = planCorridors(db, s2, dest, cruiseKmh = aircraft.cruiseKmh)
+                    .minByOrNull { it.totalKm } ?: continue
+                if (c3.totalKm > safeRangeKm) continue
+
+                val detour = (c1.totalKm + c2.totalKm + c3.totalKm) - gcKm
+                val score = detour - (s1.hubScore + s2.hubScore) * 1.8
+                if (score >= bestTwoStopScore) continue
+
+                val t1 = computeTechStopDurationMin("${origin.iata}-${s1.iata}-${s2.iata}")
+                val t2 = computeTechStopDurationMin("${s1.iata}-${s2.iata}-${dest.iata}")
+                val (leg1, m1) = buildCharterLeg(origin, s1, aircraft, c1, tailReg, "09:00")
+                val dep2 = shiftHhMm(leg1.selectedSchedule?.arr ?: "12:00", t1)
+                val (leg2, m2) = buildCharterLeg(s1, s2, aircraft, c2, tailReg, dep2)
+                val dep3 = shiftHhMm(leg2.selectedSchedule?.arr ?: "16:00", t2)
+                val (leg3, m3) = buildCharterLeg(s2, dest, aircraft, c3, tailReg, dep3)
+                val margin = minOf(safeRangeKm - c1.totalKm, safeRangeKm - c2.totalKm, safeRangeKm - c3.totalKm).roundToInt()
+
+                bestTwoStopScore = score
+                bestTwoStop = Itinerary(
+                    stops = 2,
+                    legs = listOf(leg1, leg2, leg3),
+                    layovers = listOf(t1, t2),
+                    totalBlockMin = m1 + t1 + m2 + t2 + m3,
+                    totalAirMin = m1 + m2 + m3,
+                    sameCarrier = true,
+                    viaIatas = listOf(s1.iata, s2.iata),
+                    sharedAlliance = "",
+                    operationMode = OperationMode.CHARTER_PRIVATE,
+                    isTechStop = true,
+                    rangeExceeded = false,
+                    rangeMarginKm = margin
+                )
+            }
+        }
+        if (bestTwoStop != null) return bestTwoStop
+
+        // 3. Honest range-exceeded fallback when no 1- or 2-stop refueling chain exists
+        val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, "09:00")
+        return Itinerary(
+            stops = 0,
+            legs = listOf(leg),
+            layovers = emptyList(),
+            totalBlockMin = legTotalMin,
+            totalAirMin = legTotalMin,
+            sameCarrier = true,
+            viaIatas = emptyList(),
+            sharedAlliance = "",
+            operationMode = OperationMode.CHARTER_PRIVATE,
+            isTechStop = false,
+            rangeExceeded = true,
+            rangeMarginKm = (safeRangeKm - directCorridor.totalKm).roundToInt()
+        )
+    }
+
     fun computeDetourDeltaMin(extraKm: Double, cruiseKmh: Int): Int {
         val safeCruiseKmh = if (cruiseKmh > 0) cruiseKmh.toDouble() else 820.0
         return ((max(0.0, extraKm) / safeCruiseKmh) * 60.0).roundToInt().coerceIn(0, 120)
@@ -831,6 +1300,14 @@ object AviationEngine {
     // ---------- Curated Tail Registrations & Asset Mapping ----------
 
     fun generateTailRegistration(airline: Airline, aircraftCode: String, flightNumber: String): String {
+        if (airline.iata.equals(PRIVATE_CHARTER_IATA, ignoreCase = true)) {
+            val cleaned = flightNumber.trim().uppercase()
+            return if (cleaned.isNotEmpty() && !cleaned.contains(' ') && cleaned.length in 4..10) {
+                cleaned
+            } else {
+                generatePrivateTailRegistration(aircraftCode)
+            }
+        }
         val h = hashStr("${airline.iata}-$aircraftCode-$flightNumber")
         val pool = CURATED_REGS[airline.iata.uppercase()]
         if (!pool.isNullOrEmpty()) {
@@ -967,11 +1444,37 @@ object AviationEngine {
             }
         }
 
+        val extraDirs = db.availableAircraftAssets.asSequence()
+            .filter { '/' in it }
+            .map { it.substringBeforeLast('/') }
+            .distinct()
+            .sorted()
+            .toList()
+
         for (stem in candidates) {
-            val webp = "$stem.webp"
-            if (webp in db.availableAircraftAssets) return "file:///android_asset/aircraft/$webp"
-            val png = "$stem.png"
-            if (png in db.availableAircraftAssets) return "file:///android_asset/aircraft/$png"
+            val ac = db.aircraftByCode[normalized]
+            val roleDir = when (ac?.operationRole) {
+                Aircraft.ROLE_COMMERCIAL -> "commercial"
+                Aircraft.ROLE_PRIVATE -> "private"
+                Aircraft.ROLE_MILITARY_FIGHTER -> "military/fighter"
+                Aircraft.ROLE_MILITARY_TRANSPORT -> "military/transport"
+                else -> null
+            }
+            val dirOrder = buildList {
+                if (roleDir != null) add(roleDir)
+                AviationRepository.KNOWN_AIRCRAFT_ASSET_DIRS.forEach { if (it !in this) add(it) }
+                extraDirs.forEach { if (it !in this) add(it) }
+                add("") // Legacy root assets/aircraft/<stem>.(webp|png)
+            }
+            // Priority: .webp > .png; within same extension: role dir > other categorized dir > root
+            for (ext in listOf("webp", "png")) {
+                for (dir in dirOrder) {
+                    val rel = if (dir.isEmpty()) "$stem.$ext" else "$dir/$stem.$ext"
+                    if (rel in db.availableAircraftAssets) {
+                        return "file:///android_asset/aircraft/$rel"
+                    }
+                }
+            }
         }
         return null
     }
@@ -1414,7 +1917,9 @@ object AviationEngine {
         focusGoal: String,
         legIndex: Int = 0,
         totalLegs: Int = 1,
-        layoverAfterMin: Int = 0
+        layoverAfterMin: Int = 0,
+        operationMode: OperationMode = OperationMode.COMMERCIAL,
+        isTechStopLeg: Boolean = false
     ): FlightPlan {
         val adjBlockMin = (baseBlockMin.toLong() + corridor.windMin + corridor.distDeltaMin).coerceIn(15L, 3000L).toInt()
         val groundMin = when {
@@ -1440,18 +1945,20 @@ object AviationEngine {
         val dsEnd = crEnd + descentSec
         val tiEnd = totalSec
 
-        val cabin = when (seat) {
-            "01A" -> "FIRST CLASS"
-            "04K" -> "BUSINESS"
+        val cabin = when {
+            operationMode == OperationMode.CHARTER_PRIVATE -> "PRIVATE"
+            seat == "01A" -> "FIRST CLASS"
+            seat == "04K" -> "BUSINESS"
             else -> "ECONOMY"
         }
-        val zone = when (seat) {
-            "01A" -> "Z1"
-            "04K" -> "Z1"
-            "12A" -> "Z2"
+        val zone = when {
+            operationMode == OperationMode.CHARTER_PRIVATE -> "FBO"
+            seat == "01A" -> "Z1"
+            seat == "04K" -> "Z1"
+            seat == "12A" -> "Z2"
             else -> "Z3"
         }
-        val baggage = if (seat == "01A" || seat == "04K") "2PC · 32KG" else "2PC · 23KG"
+        val baggage = if (operationMode == OperationMode.CHARTER_PRIVATE || seat == "01A" || seat == "04K") "2PC · 32KG" else "2PC · 23KG"
         val seed = "${schedule.flightNumber}-${origin.iata}-${dest.iata}-$seat"
         val h = hashStr(seed)
         val seq = "%03d".format(1 + (h % 199))
@@ -1496,7 +2003,9 @@ object AviationEngine {
             zone = zone,
             seq = seq,
             baggage = baggage,
-            bcbpString = bcbp
+            bcbpString = bcbp,
+            operationMode = operationMode,
+            isTechStopLeg = isTechStopLeg
         )
     }
 
