@@ -434,12 +434,6 @@ private fun ExploreGlobeSubView(
                     .weight(1f)
             )
         }
-        Text(
-            text = Strings.t(lang, "globe.hint"),
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textMuted,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
     }
 }
 
