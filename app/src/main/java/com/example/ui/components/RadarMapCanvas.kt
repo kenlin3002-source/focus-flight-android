@@ -4,6 +4,10 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +62,7 @@ fun RadarMapCanvas(
     autoFollow: Boolean = false,
     onToggleAutoFollow: (() -> Unit)? = null,
     showControls: Boolean = true,
+    allowSingleFingerPan: Boolean = true,
     accentColor: Color? = null
 ) {
     val palette = LocalLiquidPalette.current
@@ -128,13 +133,37 @@ fun RadarMapCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(defaultCenter) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                        val newZoom = (zoom * gestureZoom).coerceIn(0.9f, 18f)
-                        zoom = newZoom
-                        val scale = (size.width / 360.0) * zoom
-                        centerLon = wrapLon(centerLon - pan.x / scale)
-                        centerLat = (centerLat + pan.y / (scale * 1.15)).coerceIn(-75.0, 75.0)
+                .pointerInput(defaultCenter, allowSingleFingerPan) {
+                    if (allowSingleFingerPan) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            val newZoom = (zoom * gestureZoom).coerceIn(0.9f, 18f)
+                            zoom = newZoom
+                            val scale = (size.width / 360.0) * zoom
+                            centerLon = wrapLon(centerLon - pan.x / scale)
+                            centerLat = (centerLat + pan.y / (scale * 1.15)).coerceIn(-75.0, 75.0)
+                        }
+                    } else {
+                        // In scrollable containers (e.g. DispatchScreen), only intercept 2-finger pinch/pan
+                        // so 1-finger vertical scrolling never accidentally drags the map away.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    if (zoomChange != 1f || pan != Offset.Zero) {
+                                        val newZoom = (zoom * zoomChange).coerceIn(0.9f, 18f)
+                                        zoom = newZoom
+                                        val scale = (size.width / 360.0) * zoom
+                                        centerLon = wrapLon(centerLon - pan.x / scale)
+                                        centerLat = (centerLat + pan.y / (scale * 1.15)).coerceIn(-75.0, 75.0)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
                     }
                 }
         ) {
@@ -379,11 +408,18 @@ private class RadarProjection(
         return Offset(x.toFloat(), y.toFloat())
     }
 
-    private fun mercY(latDeg: Double): Double {
-        val clamped = latDeg.coerceIn(-80.0, 80.0)
-        val rad = Math.toRadians(clamped)
-        return Math.toDegrees(ln(tan(PI / 4.0 + rad / 2.0)))
-    }
+    private fun mercY(latDeg: Double): Double = mercYDeg(latDeg)
+}
+
+private fun mercYDeg(latDeg: Double): Double {
+    val clamped = latDeg.coerceIn(-80.0, 80.0)
+    val rad = Math.toRadians(clamped)
+    return Math.toDegrees(ln(tan(PI / 4.0 + rad / 2.0)))
+}
+
+private fun invMercYDeg(my: Double): Double {
+    val rad = Math.toRadians(my)
+    return Math.toDegrees(2.0 * atan(exp(rad)) - PI / 2.0)
 }
 
 private fun computeBounds(
@@ -407,7 +443,9 @@ private fun computeBounds(
 
     val minLat = lats.min()
     val maxLat = lats.max()
-    val cLat = ((minLat + maxLat) / 2.0).coerceIn(-65.0, 65.0)
+    val minMerc = mercYDeg(minLat)
+    val maxMerc = mercYDeg(maxLat)
+    val cLat = invMercYDeg((minMerc + maxMerc) / 2.0).coerceIn(-68.0, 68.0)
     val sinSum = lons.sumOf { sin(Math.toRadians(it)) }
     val cosSum = lons.sumOf { cos(Math.toRadians(it)) }
     val cLon = Math.toDegrees(atan2(sinSum, cosSum))
@@ -418,9 +456,9 @@ private fun computeBounds(
         if (d > 180.0) d = 360.0 - d
         if (d * 2.0 > maxDLon) maxDLon = d * 2.0
     }
-    val minLatSpan = if (corridor?.isClosedLoop == true) 2.2 else 10.0
-    val spanLat = max(minLatSpan, maxLat - minLat)
-    val span = max(maxDLon, spanLat * 1.45)
+    val minMercSpan = if (corridor?.isClosedLoop == true) 2.6 else 10.0
+    val spanMerc = max(minMercSpan, maxMerc - minMerc)
+    val span = max(maxDLon, spanMerc * 1.55)
     val maxZoom = if (corridor?.isClosedLoop == true) 12.0f else 7.5f
     val z = (240.0 / span).toFloat().coerceIn(1.05f, maxZoom)
     return MapViewport(cLon, cLat, z)

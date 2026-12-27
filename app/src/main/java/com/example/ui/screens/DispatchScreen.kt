@@ -1274,6 +1274,7 @@ fun DispatchScreen(
                     worldPolygons = db.worldPolygons,
                     corridors = d.corridors,
                     activeCorridorId = selectedCorridor.id,
+                    allowSingleFingerPan = false,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(206.dp)
