@@ -13,6 +13,7 @@ import com.example.data.AviationEngine
 import com.example.data.FlightLogRecord
 import com.example.data.FlightPhase
 import com.example.data.FlightPlan
+import com.example.data.OperationMode
 import com.example.data.Telemetry
 import com.example.i18n.AppLang
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +52,18 @@ data class PersistedFlightLogLine(
 )
 
 /**
+ * Execution state of an active flight session across commercial layovers,
+ * private charter tech stops, and future military refueling stops.
+ */
+@Serializable
+enum class FlightExecutionState {
+    FLYING,
+    GROUND_STOP_ONBOARD_FOCUS,
+    GROUND_STOP_DEPLANED_REST,
+    READY_FOR_BOARDING_IDLE
+}
+
+/**
  * Anchor-based active flight snapshot persisted to DataStore.
  * Because elapsed progress is projected mathematically from `(anchorEpochMs, anchorRealtimeMs, anchorBootCount)`,
  * we only write to disk on discrete flight state transitions rather than every second,
@@ -80,10 +93,23 @@ data class ActiveFlightSnapshot(
     val logs: List<PersistedFlightLogLine> = emptyList(),
     val languageCode: String = "zh-Hant",
     val arrivalRecordPending: FlightLogRecord? = null,
-    val pendingFocusScore: Int = 85
+    val pendingFocusScore: Int = 85,
+    val executionState: FlightExecutionState = FlightExecutionState.FLYING,
+    val baseGroundStopRemainingSec: Int = 0,
+    val groundStopTotalSec: Int = 0,
+    val groundStopAirportIata: String = "",
+    val groundStopIsTechStop: Boolean = false,
+    val boardingNotificationPosted: Boolean = false
 ) {
     val activePlanOrNull: FlightPlan?
         get() = plans.getOrNull(currentLegIndex.coerceIn(0, plans.lastIndex.coerceAtLeast(0)))
+
+    val resolvedExecutionState: FlightExecutionState
+        get() = if (executionState == FlightExecutionState.FLYING && inTransit) {
+            FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS
+        } else {
+            executionState
+        }
 }
 
 data class CompletedLegProjection(
@@ -107,19 +133,34 @@ data class ProjectedFlightProgress(
     val alreadyPersistedArrival: Boolean,
     val finalArrivedAtEpochMs: Long,
     val deltaSecApplied: Int,
-    val usedMonotonicClock: Boolean
+    val usedMonotonicClock: Boolean,
+    val executionState: FlightExecutionState = if (inTransit) FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS else FlightExecutionState.FLYING,
+    val groundStopRemainingSec: Int = transitRemainingSec,
+    val groundStopTotalSec: Int = transitTotalSec,
+    val groundStopAirportIata: String = "",
+    val groundStopIsTechStop: Boolean = false,
+    val groundStopReadyTriggered: Boolean = false,
+    val nextLegAutoBoarded: Boolean = false
 ) {
     val currentPhase: FlightPhase
-        get() = if (inTransit) FlightPhase.TRANSIT else telemetry.phase
+        get() = when {
+            executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE -> FlightPhase.BOARDING
+            inTransit -> FlightPhase.TRANSIT
+            else -> telemetry.phase
+        }
 
     val remainingDisplaySec: Int
-        get() = if (inTransit) transitRemainingSec else telemetry.remainingSec
+        get() = when {
+            executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE -> 0
+            inTransit -> transitRemainingSec
+            else -> telemetry.remainingSec
+        }
 
     val progressFraction: Float
-        get() = if (inTransit) {
-            if (transitTotalSec > 0) ((transitTotalSec - transitRemainingSec).toFloat() / transitTotalSec).coerceIn(0f, 1f) else 0f
-        } else {
-            telemetry.progress.toFloat().coerceIn(0f, 1f)
+        get() = when {
+            executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE -> 1f
+            inTransit -> if (transitTotalSec > 0) ((transitTotalSec - transitRemainingSec).toFloat() / transitTotalSec).coerceIn(0f, 1f) else 0f
+            else -> telemetry.progress.toFloat().coerceIn(0f, 1f)
         }
 }
 
@@ -138,6 +179,25 @@ object FlightTimerEngine {
         if (snapshot.plans.isEmpty()) return null
 
         val safeStartLeg = snapshot.currentLegIndex.coerceIn(0, snapshot.plans.lastIndex)
+        val initialExecState = snapshot.resolvedExecutionState
+        val initialStopIata = snapshot.groundStopAirportIata.ifBlank {
+            if (initialExecState != FlightExecutionState.FLYING) snapshot.plans[safeStartLeg].dest.iata else ""
+        }
+        val initialStopIsTech = if (snapshot.groundStopAirportIata.isBlank() && initialExecState != FlightExecutionState.FLYING) {
+            snapshot.plans[safeStartLeg].isTechStopLeg || snapshot.plans[safeStartLeg].operationMode == OperationMode.CHARTER_PRIVATE
+        } else {
+            snapshot.groundStopIsTechStop
+        }
+        val initialStopRem = if (initialExecState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS || initialExecState == FlightExecutionState.GROUND_STOP_DEPLANED_REST) {
+            if (snapshot.baseGroundStopRemainingSec > 0) snapshot.baseGroundStopRemainingSec else snapshot.baseTransitRemainingSec
+        } else {
+            0
+        }.coerceAtLeast(0)
+        val initialStopTot = if (initialExecState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS || initialExecState == FlightExecutionState.GROUND_STOP_DEPLANED_REST) {
+            if (snapshot.groundStopTotalSec > 0) snapshot.groundStopTotalSec else snapshot.transitTotalSec
+        } else {
+            0
+        }.coerceAtLeast(0)
 
         // Already landed and awaiting arrival rating confirmation
         if (snapshot.arrivalRecordPending != null) {
@@ -158,7 +218,41 @@ object FlightTimerEngine {
                 alreadyPersistedArrival = true,
                 finalArrivedAtEpochMs = snapshot.anchorEpochMs,
                 deltaSecApplied = 0,
-                usedMonotonicClock = false
+                usedMonotonicClock = false,
+                executionState = FlightExecutionState.FLYING,
+                groundStopRemainingSec = 0,
+                groundStopTotalSec = 0,
+                groundStopAirportIata = "",
+                groundStopIsTechStop = false
+            )
+        }
+
+        // Parked idle at gate after deplaned rest countdown completed:
+        // zero focus time advances, zero forced departure, zero penalty.
+        if (initialExecState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+            val plan = snapshot.plans[safeStartLeg]
+            val clampedElapsed = plan.timeline.totalSec.coerceAtLeast(0)
+            val tel = AviationEngine.computeTelemetry(plan, clampedElapsed)
+            return ProjectedFlightProgress(
+                currentLegIndex = safeStartLeg,
+                activePlan = plan,
+                elapsedSec = clampedElapsed,
+                totalWallTrackedSec = snapshot.baseTotalWallTrackedSec.coerceAtLeast(0),
+                inTransit = false,
+                transitRemainingSec = 0,
+                transitTotalSec = 0,
+                telemetry = tel,
+                completedIntermediateLegs = emptyList(),
+                finalLegArrived = false,
+                alreadyPersistedArrival = false,
+                finalArrivedAtEpochMs = nowEpochMs,
+                deltaSecApplied = 0,
+                usedMonotonicClock = false,
+                executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                groundStopRemainingSec = 0,
+                groundStopTotalSec = 0,
+                groundStopAirportIata = initialStopIata.ifBlank { plan.dest.iata },
+                groundStopIsTechStop = initialStopIsTech
             )
         }
 
@@ -167,21 +261,28 @@ object FlightTimerEngine {
             val plan = snapshot.plans[safeStartLeg]
             val clampedElapsed = snapshot.baseElapsedSec.coerceIn(0, plan.timeline.totalSec)
             val tel = AviationEngine.computeTelemetry(plan, clampedElapsed)
+            val holdingInTransit = initialExecState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS ||
+                initialExecState == FlightExecutionState.GROUND_STOP_DEPLANED_REST
             return ProjectedFlightProgress(
                 currentLegIndex = safeStartLeg,
                 activePlan = plan,
                 elapsedSec = clampedElapsed,
                 totalWallTrackedSec = snapshot.baseTotalWallTrackedSec.coerceAtLeast(0),
-                inTransit = snapshot.inTransit,
-                transitRemainingSec = snapshot.baseTransitRemainingSec.coerceAtLeast(0),
-                transitTotalSec = snapshot.transitTotalSec.coerceAtLeast(0),
+                inTransit = holdingInTransit,
+                transitRemainingSec = initialStopRem,
+                transitTotalSec = initialStopTot,
                 telemetry = tel,
                 completedIntermediateLegs = emptyList(),
                 finalLegArrived = false,
                 alreadyPersistedArrival = false,
                 finalArrivedAtEpochMs = nowEpochMs,
                 deltaSecApplied = 0,
-                usedMonotonicClock = false
+                usedMonotonicClock = false,
+                executionState = initialExecState,
+                groundStopRemainingSec = initialStopRem,
+                groundStopTotalSec = initialStopTot,
+                groundStopAirportIata = initialStopIata,
+                groundStopIsTechStop = initialStopIsTech
             )
         }
 
@@ -202,9 +303,11 @@ object FlightTimerEngine {
 
         var legIdx = safeStartLeg
         var elapsedSec = snapshot.baseElapsedSec.coerceAtLeast(0)
-        var inTransit = snapshot.inTransit
-        var transitRem = snapshot.baseTransitRemainingSec.coerceAtLeast(0)
-        var transitTot = snapshot.transitTotalSec.coerceAtLeast(0)
+        var execState = initialExecState
+        var transitRem = initialStopRem
+        var transitTot = initialStopTot
+        var stopAirport = initialStopIata
+        var stopIsTech = initialStopIsTech
         var wallTracked = snapshot.baseTotalWallTrackedSec.coerceAtLeast(0)
         var remainingDelta = totalDeltaSec
         var consumedSec = 0L
@@ -212,6 +315,8 @@ object FlightTimerEngine {
         val completedIntermediate = mutableListOf<CompletedLegProjection>()
         var finalArrived = false
         var finalArrivedAtEpochMs = nowEpochMs
+        var groundStopReadyTriggered = false
+        var nextLegAutoBoarded = false
 
         fun timestampAtConsumed(consumed: Long): Long {
             val estimated = snapshot.anchorEpochMs + consumed * 1000L
@@ -224,99 +329,143 @@ object FlightTimerEngine {
 
         // Guard against snapshot already positioned at or past leg completion
         while (!finalArrived) {
-            if (inTransit) {
-                if (transitRem <= 0) {
-                    inTransit = false
-                    transitTot = 0
-                    if (legIdx < snapshot.plans.lastIndex) {
-                        legIdx += 1
-                        elapsedSec = 0
-                    } else {
-                        finalArrived = true
-                        finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
-                    }
-                    continue
-                }
-                if (remainingDelta <= 0) break
-                if (remainingDelta < transitRem) {
-                    transitRem -= remainingDelta
-                    wallTracked += remainingDelta
-                    consumedSec += remainingDelta
-                    remainingDelta = 0
-                    break
-                } else {
-                    remainingDelta -= transitRem
-                    wallTracked += transitRem
-                    consumedSec += transitRem
-                    transitRem = 0
-                    transitTot = 0
-                    inTransit = false
-                    if (legIdx < snapshot.plans.lastIndex) {
-                        legIdx += 1
-                        elapsedSec = 0
-                    } else {
-                        finalArrived = true
-                        finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
-                    }
-                }
-            } else {
-                val plan = snapshot.plans[legIdx]
-                val legTotal = plan.timeline.totalSec.coerceAtLeast(1)
-                val secLeft = (legTotal - elapsedSec).coerceAtLeast(0)
+            when (execState) {
+                FlightExecutionState.READY_FOR_BOARDING_IDLE -> break
 
-                if (secLeft == 0) {
-                    if (!snapshot.isDiverting && legIdx < snapshot.plans.lastIndex) {
-                        completedIntermediate.add(
-                            CompletedLegProjection(
-                                legIndex = legIdx,
-                                plan = plan,
-                                actualWallSec = wallTracked,
-                                arrivedAtEpochMs = timestampAtConsumed(consumedSec)
-                            )
-                        )
-                        val layoverSec = max(60, plan.layoverAfterMin * 60)
-                        inTransit = true
-                        transitRem = layoverSec
-                        transitTot = layoverSec
-                        continue
+                FlightExecutionState.GROUND_STOP_DEPLANED_REST -> {
+                    // Rest countdown runs independently; NEVER adds rest seconds to wallTracked
+                    // and NEVER forces next leg to start automatically.
+                    if (transitRem <= 0) {
+                        transitRem = 0
+                        transitTot = 0
+                        execState = FlightExecutionState.READY_FOR_BOARDING_IDLE
+                        groundStopReadyTriggered = true
+                        break
+                    }
+                    if (remainingDelta <= 0) break
+                    if (remainingDelta < transitRem) {
+                        transitRem -= remainingDelta
+                        consumedSec += remainingDelta
+                        remainingDelta = 0
+                        break
                     } else {
-                        elapsedSec = legTotal
-                        finalArrived = true
-                        finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                        remainingDelta -= transitRem
+                        consumedSec += transitRem
+                        transitRem = 0
+                        transitTot = 0
+                        execState = FlightExecutionState.READY_FOR_BOARDING_IDLE
+                        groundStopReadyTriggered = true
                         break
                     }
                 }
 
-                if (remainingDelta <= 0) break
-
-                if (remainingDelta < secLeft) {
-                    elapsedSec += remainingDelta
-                    wallTracked += remainingDelta
-                    consumedSec += remainingDelta
-                    remainingDelta = 0
-                    break
-                } else {
-                    remainingDelta -= secLeft
-                    wallTracked += secLeft
-                    consumedSec += secLeft
-                    elapsedSec = legTotal
-
-                    if (!snapshot.isDiverting && legIdx < snapshot.plans.lastIndex) {
-                        completedIntermediate.add(
-                            CompletedLegProjection(
-                                legIndex = legIdx,
-                                plan = plan,
-                                actualWallSec = wallTracked,
-                                arrivedAtEpochMs = timestampAtConsumed(consumedSec)
-                            )
-                        )
-                        val layoverSec = max(60, plan.layoverAfterMin * 60)
-                        inTransit = true
-                        transitRem = layoverSec
-                        transitTot = layoverSec
+                FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS -> {
+                    if (transitRem <= 0) {
+                        transitRem = 0
+                        transitTot = 0
+                        stopAirport = ""
+                        stopIsTech = false
+                        execState = FlightExecutionState.FLYING
+                        if (legIdx < snapshot.plans.lastIndex) {
+                            legIdx += 1
+                            elapsedSec = 0
+                            nextLegAutoBoarded = true
+                        } else {
+                            finalArrived = true
+                            finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                        }
+                        continue
+                    }
+                    if (remainingDelta <= 0) break
+                    if (remainingDelta < transitRem) {
+                        transitRem -= remainingDelta
+                        wallTracked += remainingDelta
+                        consumedSec += remainingDelta
+                        remainingDelta = 0
+                        break
                     } else {
-                        finalArrived = true
-                        finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                        remainingDelta -= transitRem
+                        wallTracked += transitRem
+                        consumedSec += transitRem
+                        transitRem = 0
+                        transitTot = 0
+                        stopAirport = ""
+                        stopIsTech = false
+                        execState = FlightExecutionState.FLYING
+                        if (legIdx < snapshot.plans.lastIndex) {
+                            legIdx += 1
+                            elapsedSec = 0
+                            nextLegAutoBoarded = true
+                        } else {
+                            finalArrived = true
+                            finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                        }
+                    }
+                }
+
+                FlightExecutionState.FLYING -> {
+                    val plan = snapshot.plans[legIdx]
+                    val legTotal = plan.timeline.totalSec.coerceAtLeast(1)
+                    val secLeft = (legTotal - elapsedSec).coerceAtLeast(0)
+
+                    if (secLeft == 0) {
+                        if (!snapshot.isDiverting && legIdx < snapshot.plans.lastIndex) {
+                            completedIntermediate.add(
+                                CompletedLegProjection(
+                                    legIndex = legIdx,
+                                    plan = plan,
+                                    actualWallSec = wallTracked,
+                                    arrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                                )
+                            )
+                            val layoverSec = max(60, plan.layoverAfterMin * 60)
+                            execState = FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS
+                            transitRem = layoverSec
+                            transitTot = layoverSec
+                            stopAirport = plan.dest.iata
+                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
+                            continue
+                        } else {
+                            elapsedSec = legTotal
+                            finalArrived = true
+                            finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                            break
+                        }
+                    }
+
+                    if (remainingDelta <= 0) break
+
+                    if (remainingDelta < secLeft) {
+                        elapsedSec += remainingDelta
+                        wallTracked += remainingDelta
+                        consumedSec += remainingDelta
+                        remainingDelta = 0
+                        break
+                    } else {
+                        remainingDelta -= secLeft
+                        wallTracked += secLeft
+                        consumedSec += secLeft
+                        elapsedSec = legTotal
+
+                        if (!snapshot.isDiverting && legIdx < snapshot.plans.lastIndex) {
+                            completedIntermediate.add(
+                                CompletedLegProjection(
+                                    legIndex = legIdx,
+                                    plan = plan,
+                                    actualWallSec = wallTracked,
+                                    arrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                                )
+                            )
+                            val layoverSec = max(60, plan.layoverAfterMin * 60)
+                            execState = FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS
+                            transitRem = layoverSec
+                            transitTot = layoverSec
+                            stopAirport = plan.dest.iata
+                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
+                        } else {
+                            finalArrived = true
+                            finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
+                        }
                     }
                 }
             }
@@ -325,6 +474,8 @@ object FlightTimerEngine {
         val activePlan = snapshot.plans[legIdx]
         val safeElapsed = elapsedSec.coerceIn(0, activePlan.timeline.totalSec)
         val telemetry = AviationEngine.computeTelemetry(activePlan, safeElapsed)
+        val inTransit = execState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS ||
+            execState == FlightExecutionState.GROUND_STOP_DEPLANED_REST
 
         return ProjectedFlightProgress(
             currentLegIndex = legIdx,
@@ -340,7 +491,14 @@ object FlightTimerEngine {
             alreadyPersistedArrival = false,
             finalArrivedAtEpochMs = finalArrivedAtEpochMs,
             deltaSecApplied = totalDeltaSec,
-            usedMonotonicClock = sameBoot
+            usedMonotonicClock = sameBoot,
+            executionState = execState,
+            groundStopRemainingSec = transitRem,
+            groundStopTotalSec = transitTot,
+            groundStopAirportIata = stopAirport,
+            groundStopIsTechStop = stopIsTech,
+            groundStopReadyTriggered = groundStopReadyTriggered,
+            nextLegAutoBoarded = nextLegAutoBoarded
         )
     }
 
@@ -363,7 +521,9 @@ object FlightTimerEngine {
         isHolding: Boolean = snapshot.isHolding,
         logs: List<PersistedFlightLogLine> = snapshot.logs,
         arrivalRecordPending: FlightLogRecord? = snapshot.arrivalRecordPending,
-        pendingFocusScore: Int = snapshot.pendingFocusScore
+        pendingFocusScore: Int = snapshot.pendingFocusScore,
+        executionState: FlightExecutionState = projected.executionState,
+        boardingNotificationPosted: Boolean = snapshot.boardingNotificationPosted
     ): ActiveFlightSnapshot = snapshot.copy(
         currentLegIndex = projected.currentLegIndex,
         baseElapsedSec = projected.elapsedSec,
@@ -371,7 +531,14 @@ object FlightTimerEngine {
         baseTransitRemainingSec = projected.transitRemainingSec,
         transitTotalSec = projected.transitTotalSec,
         isHolding = isHolding,
-        inTransit = projected.inTransit,
+        inTransit = executionState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS ||
+            executionState == FlightExecutionState.GROUND_STOP_DEPLANED_REST,
+        executionState = executionState,
+        baseGroundStopRemainingSec = projected.groundStopRemainingSec,
+        groundStopTotalSec = projected.groundStopTotalSec,
+        groundStopAirportIata = projected.groundStopAirportIata,
+        groundStopIsTechStop = projected.groundStopIsTechStop,
+        boardingNotificationPosted = boardingNotificationPosted,
         anchorEpochMs = clock.nowEpochMs(),
         anchorRealtimeMs = clock.nowRealtimeMs(),
         anchorBootCount = clock.bootCount(),

@@ -17,6 +17,7 @@ import com.example.R
 import com.example.data.AviationEngine
 import com.example.data.FlightLogRecord
 import com.example.data.FlightPhase
+import com.example.data.FlightPlan
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
 import kotlin.math.roundToInt
@@ -34,7 +35,10 @@ data class FlightNotificationSummary(
     val legIndex: Int = 0,
     val totalLegs: Int = 1,
     val seat: String = "31F",
-    val lang: AppLang = AppLang.ZH_HANT
+    val lang: AppLang = AppLang.ZH_HANT,
+    val executionState: FlightExecutionState = if (inTransit) FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS else FlightExecutionState.FLYING,
+    val groundStopAirportIata: String = "",
+    val groundStopIsTechStop: Boolean = false
 ) {
     companion object {
         fun from(
@@ -55,7 +59,10 @@ data class FlightNotificationSummary(
                 legIndex = projected.currentLegIndex,
                 totalLegs = snapshot.plans.size.coerceAtLeast(1),
                 seat = plan.seat,
-                lang = AppLang.fromCode(snapshot.languageCode)
+                lang = AppLang.fromCode(snapshot.languageCode),
+                executionState = projected.executionState,
+                groundStopAirportIata = projected.groundStopAirportIata,
+                groundStopIsTechStop = projected.groundStopIsTechStop
             )
         }
     }
@@ -67,6 +74,7 @@ object FlightTimerNotification {
 
     const val NOTIFICATION_ID_ONGOING = 3101
     const val NOTIFICATION_ID_ARRIVAL = 3102
+    const val NOTIFICATION_ID_BOARDING_READY = 3103
 
     fun ensureChannels(context: Context, lang: AppLang = AppLang.ZH_HANT) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -119,16 +127,22 @@ object FlightTimerNotification {
         val remStr = AviationEngine.formatHms(summary.remainingSec.coerceAtLeast(0))
         val phaseLabel = summary.phase.label(summary.lang)
 
+        val stopIata = summary.groundStopAirportIata.ifBlank { summary.destIata }
         val text = when {
             summary.isHolding -> Strings.t(
                 summary.lang,
                 "notif.ongoing.paused",
                 mapOf("rem" to remStr)
             )
-            summary.inTransit -> Strings.t(
+            summary.executionState == FlightExecutionState.GROUND_STOP_DEPLANED_REST -> Strings.t(
                 summary.lang,
-                "notif.ongoing.transit",
-                mapOf("iata" to summary.destIata, "rem" to remStr)
+                if (summary.groundStopIsTechStop) "notif.ongoing.techStopRest" else "notif.ongoing.layoverRest",
+                mapOf("iata" to stopIata, "rem" to remStr)
+            )
+            summary.executionState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS || summary.inTransit -> Strings.t(
+                summary.lang,
+                if (summary.groundStopIsTechStop) "notif.ongoing.techStopFocus" else "notif.ongoing.transit",
+                mapOf("iata" to stopIata, "rem" to remStr)
             )
             summary.isDiverting -> Strings.t(
                 summary.lang,
@@ -230,6 +244,63 @@ object FlightTimerNotification {
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID_ARRIVAL)
+        }
+    }
+
+    fun formatBoardingReadyContent(
+        nextPlan: FlightPlan,
+        stopIata: String,
+        isTechStop: Boolean,
+        lang: AppLang
+    ): Pair<String, String> {
+        val title = Strings.t(
+            lang,
+            if (isTechStop) "notif.boarding.titleTech" else "notif.boarding.titleLayover",
+            mapOf("iata" to stopIata)
+        )
+        val body = Strings.t(
+            lang,
+            "notif.boarding.body",
+            mapOf(
+                "fn" to nextPlan.flightNumber,
+                "from" to nextPlan.origin.iata,
+                "to" to nextPlan.dest.iata
+            )
+        )
+        return title to body
+    }
+
+    fun postBoardingReadyNotification(
+        context: Context,
+        nextPlan: FlightPlan,
+        stopIata: String,
+        isTechStop: Boolean,
+        lang: AppLang
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context, lang)
+        val (title, body) = formatBoardingReadyContent(nextPlan, stopIata, isTechStop, lang)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ARRIVAL)
+            .setSmallIcon(R.drawable.ic_notification_seat31f)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(buildOpenAppPendingIntent(context))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.notify(NOTIFICATION_ID_BOARDING_READY, notification)
+        }
+    }
+
+    fun cancelBoardingReadyNotification(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID_BOARDING_READY)
         }
     }
 

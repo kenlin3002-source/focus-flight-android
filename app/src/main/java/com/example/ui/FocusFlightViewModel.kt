@@ -65,9 +65,17 @@ data class ActiveFlightState(
     val diversionCandidates: List<DiversionCandidate> = emptyList(),
     val previewDivertTarget: Airport? = null,
     val arrivalRecordPending: FlightLogRecord? = null,
-    val pendingFocusScore: Int = 85
+    val pendingFocusScore: Int = 85,
+    val executionState: FlightExecutionState = if (inTransit) FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS else FlightExecutionState.FLYING,
+    val groundStopAirportIata: String = "",
+    val groundStopIsTechStop: Boolean = false,
+    val boardingNotificationPosted: Boolean = false
 ) {
     val activePlan: FlightPlan get() = plans[currentLegIndex.coerceIn(0, plans.lastIndex)]
+    val nextLegPlan: FlightPlan? get() = plans.getOrNull(currentLegIndex + 1)
+    val groundStopRemainingSec: Int get() = transitRemainingSec
+    val groundStopTotalSec: Int get() = transitTotalSec
+    val isInGroundStop: Boolean get() = executionState != FlightExecutionState.FLYING
     val transitProgress: Float
         get() = if (transitTotalSec > 0) ((transitTotalSec - transitRemainingSec).toFloat() / transitTotalSec).coerceIn(0f, 1f) else 0f
 }
@@ -244,7 +252,10 @@ class FocusFlightViewModel(
             }
             refreshFeaturedDestinations()
             recomputeDispatchRoute()
-            if (restoredFlight != null && restoredFlight.arrivalRecordPending == null) {
+            if (restoredFlight != null &&
+                restoredFlight.arrivalRecordPending == null &&
+                restoredFlight.executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE
+            ) {
                 startFlightTicker()
             }
 
@@ -368,6 +379,7 @@ class FocusFlightViewModel(
         FlightTimerCoordinator.isAppInForeground.set(inForeground)
         if (inForeground) {
             serviceController.cancelArrivalNotification()
+            serviceController.cancelBoardingReadyNotification()
             if (currentSnapshot != null) {
                 viewModelScope.launch {
                     reconcileFromExternalChanges()
@@ -1147,12 +1159,19 @@ class FocusFlightViewModel(
             logs = initialLogs.toPersisted(),
             languageCode = lang.code,
             arrivalRecordPending = null,
-            pendingFocusScore = 85
+            pendingFocusScore = 85,
+            executionState = FlightExecutionState.FLYING,
+            baseGroundStopRemainingSec = 0,
+            groundStopTotalSec = 0,
+            groundStopAirportIata = "",
+            groundStopIsTechStop = false,
+            boardingNotificationPosted = false
         )
         setAndPersistSnapshot(
             snapshot = snapshot,
             onPersisted = {
                 serviceController.cancelArrivalNotification()
+                serviceController.cancelBoardingReadyNotification()
                 serviceController.startOrSync(
                     FlightNotificationSummary(
                         flightNumber = first.flightNumber,
@@ -1167,7 +1186,8 @@ class FocusFlightViewModel(
                         legIndex = 0,
                         totalLegs = plans.size,
                         seat = first.seat,
-                        lang = lang
+                        lang = lang,
+                        executionState = FlightExecutionState.FLYING
                     )
                 )
             }
@@ -1313,7 +1333,7 @@ class FocusFlightViewModel(
             )
         }
 
-        // Case 3: Still flying / holding / in transit — recover exact progress and restart ForegroundService
+        // Case 3: Still flying / holding / ground stop / ready-for-boarding idle
         for (leg in projected.completedIntermediateLegs) {
             val rec = FlightTimerEngine.buildFlightRecord(
                 sessionId = savedSnapshot.sessionId,
@@ -1327,6 +1347,61 @@ class FocusFlightViewModel(
             persistFlightRecordAndLockLocationSync(rec, leg.plan.dest.iata)
         }
 
+        // Case 3a: Deplaned rest countdown completed -> parked idle at gate (no forced start, no penalty)
+        if (projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+            val stopIata = projected.groundStopAirportIata.ifBlank { projected.activePlan.dest.iata }
+            if (projected.groundStopReadyTriggered) {
+                val readyLog = Strings.t(lang, "groundStop.log.ready", mapOf("iata" to stopIata))
+                if (restoredLogs.firstOrNull()?.message != readyLog) {
+                    restoredLogs.add(0, FlightLogLine(currentZulu(), readyLog))
+                }
+            }
+            val shouldPostNotif = projected.groundStopReadyTriggered && !savedSnapshot.boardingNotificationPosted
+            val idleSnapshot = FlightTimerEngine.reanchor(
+                snapshot = savedSnapshot.copy(languageCode = lang.code, cabinAudioOn = false),
+                projected = projected,
+                clock = flightClock,
+                isHolding = false,
+                logs = restoredLogs.take(30).toPersisted(),
+                executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                boardingNotificationPosted = true
+            )
+            currentSnapshot = idleSnapshot
+            activeFlightStore.saveSnapshot(idleSnapshot)
+            serviceController.stop()
+            serviceController.cancelArrivalNotification()
+            if (shouldPostNotif) {
+                val nextPlan = idleSnapshot.plans.getOrNull(projected.currentLegIndex + 1) ?: projected.activePlan
+                serviceController.postBoardingReadyNotificationIfBackgrounded(
+                    nextPlan, stopIata, projected.groundStopIsTechStop, lang
+                )
+            } else {
+                serviceController.cancelBoardingReadyNotification()
+            }
+            return ActiveFlightState(
+                plans = idleSnapshot.plans,
+                currentLegIndex = projected.currentLegIndex,
+                elapsedSec = projected.elapsedSec,
+                totalWallTrackedSec = projected.totalWallTrackedSec,
+                isHolding = false,
+                isDiverting = idleSnapshot.isDiverting,
+                inTransit = false,
+                transitRemainingSec = 0,
+                transitTotalSec = 0,
+                telemetry = projected.telemetry,
+                logs = restoredLogs.take(30),
+                cabinAudioOn = false,
+                cabinVolume = idleSnapshot.cabinVolume,
+                chimeEnabled = idleSnapshot.chimeEnabled,
+                goalCompleted = idleSnapshot.goalCompleted,
+                autoFollowPlane = idleSnapshot.autoFollowPlane,
+                executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                groundStopAirportIata = stopIata,
+                groundStopIsTechStop = projected.groundStopIsTechStop,
+                boardingNotificationPosted = true
+            )
+        }
+
         val restoredNotice = Strings.t(lang, "inflight.restored")
         if (restoredLogs.firstOrNull()?.message != restoredNotice) {
             restoredLogs.add(0, FlightLogLine(currentZulu(), restoredNotice))
@@ -1334,7 +1409,8 @@ class FocusFlightViewModel(
 
         val stateRolledOver = projected.completedIntermediateLegs.isNotEmpty() ||
             projected.currentLegIndex != savedSnapshot.currentLegIndex ||
-            projected.inTransit != savedSnapshot.inTransit
+            projected.inTransit != savedSnapshot.inTransit ||
+            projected.executionState != savedSnapshot.executionState
 
         val effectiveSnapshot = if (stateRolledOver) {
             FlightTimerEngine.reanchor(
@@ -1361,11 +1437,15 @@ class FocusFlightViewModel(
 
         audioEngine.setVolume(effectiveSnapshot.cabinVolume)
         audioEngine.setPhase(projected.currentPhase)
-        if (effectiveSnapshot.cabinAudioOn && !effectiveSnapshot.isHolding) {
+        if (effectiveSnapshot.cabinAudioOn &&
+            !effectiveSnapshot.isHolding &&
+            projected.executionState != FlightExecutionState.GROUND_STOP_DEPLANED_REST
+        ) {
             audioEngine.startAmbience()
         }
 
         serviceController.cancelArrivalNotification()
+        serviceController.cancelBoardingReadyNotification()
         serviceController.startOrSync(FlightNotificationSummary.from(effectiveSnapshot, projected))
 
         return ActiveFlightState(
@@ -1384,7 +1464,11 @@ class FocusFlightViewModel(
             cabinVolume = effectiveSnapshot.cabinVolume,
             chimeEnabled = effectiveSnapshot.chimeEnabled,
             goalCompleted = effectiveSnapshot.goalCompleted,
-            autoFollowPlane = effectiveSnapshot.autoFollowPlane
+            autoFollowPlane = effectiveSnapshot.autoFollowPlane,
+            executionState = projected.executionState,
+            groundStopAirportIata = projected.groundStopAirportIata,
+            groundStopIsTechStop = projected.groundStopIsTechStop,
+            boardingNotificationPosted = effectiveSnapshot.boardingNotificationPosted
         )
     }
 
@@ -1410,7 +1494,38 @@ class FocusFlightViewModel(
                         telemetry = projected.telemetry,
                         cabinAudioOn = false,
                         arrivalRecordPending = diskSnapshot.arrivalRecordPending,
-                        pendingFocusScore = diskSnapshot.pendingFocusScore
+                        pendingFocusScore = diskSnapshot.pendingFocusScore,
+                        executionState = FlightExecutionState.FLYING,
+                        groundStopAirportIata = "",
+                        groundStopIsTechStop = false,
+                        boardingNotificationPosted = false
+                    )
+                )
+            }
+        } else if (diskSnapshot.resolvedExecutionState == FlightExecutionState.READY_FOR_BOARDING_IDLE &&
+            local?.resolvedExecutionState != FlightExecutionState.READY_FOR_BOARDING_IDLE
+        ) {
+            val projected = FlightTimerEngine.project(diskSnapshot, flightClock) ?: return
+            currentSnapshot = diskSnapshot
+            flightTickerJob?.cancel()
+            audioEngine.stopAmbience()
+            serviceController.stop()
+            _ui.update { st ->
+                val af = st.activeFlight ?: return@update st
+                st.copy(
+                    activeFlight = af.copy(
+                        currentLegIndex = projected.currentLegIndex,
+                        elapsedSec = projected.elapsedSec,
+                        totalWallTrackedSec = projected.totalWallTrackedSec,
+                        inTransit = false,
+                        transitRemainingSec = 0,
+                        transitTotalSec = 0,
+                        telemetry = projected.telemetry,
+                        logs = diskSnapshot.logs.toUiLogs().take(30),
+                        executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                        groundStopAirportIata = projected.groundStopAirportIata,
+                        groundStopIsTechStop = projected.groundStopIsTechStop,
+                        boardingNotificationPosted = diskSnapshot.boardingNotificationPosted
                     )
                 )
             }
@@ -1424,7 +1539,10 @@ class FocusFlightViewModel(
                 delay(250L)
                 processFlightTick()
                 val af = _ui.value.activeFlight
-                if (af == null || af.arrivalRecordPending != null) break
+                if (af == null ||
+                    af.arrivalRecordPending != null ||
+                    af.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE
+                ) break
             }
         }
     }
@@ -1433,7 +1551,11 @@ class FocusFlightViewModel(
         val snap = currentSnapshot ?: return
         val st = _ui.value
         val af = st.activeFlight ?: return
-        if (af.arrivalRecordPending != null || af.isHolding || snap.isHolding) return
+        if (af.arrivalRecordPending != null ||
+            af.isHolding ||
+            snap.isHolding ||
+            af.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE
+        ) return
 
         val projected = FlightTimerEngine.project(snap, flightClock) ?: return
         if (projected.alreadyPersistedArrival) return
@@ -1444,25 +1566,39 @@ class FocusFlightViewModel(
             return
         }
 
-        // Handle transit layover finishing and boarding the next leg
-        if (af.inTransit && !projected.inTransit) {
+        // Handle deplaned rest countdown finishing -> park quietly in READY_FOR_BOARDING_IDLE
+        if (projected.groundStopReadyTriggered ||
+            projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE
+        ) {
+            transitionToReadyForBoardingIdle(snap, af, projected, st.lang)
+            return
+        }
+
+        // Handle onboard ground stop finishing and smoothly pushing back into the next leg
+        if (af.inTransit &&
+            af.executionState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS &&
+            !projected.inTransit &&
+            projected.executionState == FlightExecutionState.FLYING
+        ) {
             val nextPlan = projected.activePlan
             lastAnnouncedPhase = projected.telemetry.phase
             lastAnnouncedWaypoint = null
             audioEngine.setPhase(projected.telemetry.phase)
             if (af.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
 
-            val msg = if (st.lang == AppLang.EN) {
-                "Boarding leg ${nextPlan.flightNumber} (${nextPlan.origin.iata} → ${nextPlan.dest.iata})."
-            } else {
-                "轉機登機 ${nextPlan.flightNumber}（${nextPlan.origin.iata} → ${nextPlan.dest.iata}）。"
-            }
+            val msg = Strings.t(
+                st.lang,
+                "groundStop.log.nextLeg",
+                mapOf("fn" to nextPlan.flightNumber, "from" to nextPlan.origin.iata, "to" to nextPlan.dest.iata)
+            )
             val updatedLogs = (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
             val reanchored = FlightTimerEngine.reanchor(
                 snapshot = snap,
                 projected = projected,
                 clock = flightClock,
-                logs = updatedLogs.toPersisted()
+                logs = updatedLogs.toPersisted(),
+                executionState = FlightExecutionState.FLYING,
+                boardingNotificationPosted = false
             )
             setAndPersistSnapshot(
                 snapshot = reanchored,
@@ -1481,7 +1617,11 @@ class FocusFlightViewModel(
                         transitRemainingSec = 0,
                         transitTotalSec = 0,
                         telemetry = projected.telemetry,
-                        logs = updatedLogs
+                        logs = updatedLogs,
+                        executionState = FlightExecutionState.FLYING,
+                        groundStopAirportIata = "",
+                        groundStopIsTechStop = false,
+                        boardingNotificationPosted = false
                     )
                 )
             }
@@ -1538,6 +1678,7 @@ class FocusFlightViewModel(
             projected.transitRemainingSec != af.transitRemainingSec ||
             projected.currentLegIndex != af.currentLegIndex ||
             projected.inTransit != af.inTransit ||
+            projected.executionState != af.executionState ||
             logsUpdated
 
         if (uiChanged) {
@@ -1551,7 +1692,74 @@ class FocusFlightViewModel(
                         transitRemainingSec = projected.transitRemainingSec,
                         transitTotalSec = projected.transitTotalSec,
                         telemetry = projected.telemetry,
-                        logs = trimmedLogs
+                        logs = trimmedLogs,
+                        executionState = projected.executionState,
+                        groundStopAirportIata = projected.groundStopAirportIata,
+                        groundStopIsTechStop = projected.groundStopIsTechStop
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun transitionToReadyForBoardingIdle(
+        snap: ActiveFlightSnapshot,
+        af: ActiveFlightState,
+        projected: ProjectedFlightProgress,
+        lang: AppLang
+    ) {
+        FlightTimerCoordinator.completionMutex.withLock {
+            val stopIata = projected.groundStopAirportIata.ifBlank { projected.activePlan.dest.iata }
+            val nextPlan = snap.plans.getOrNull(projected.currentLegIndex + 1) ?: projected.activePlan
+            val shouldNotify = !snap.boardingNotificationPosted
+            val msg = Strings.t(lang, "groundStop.log.ready", mapOf("iata" to stopIata))
+            val updatedLogs = if (af.logs.firstOrNull()?.message == msg) af.logs
+            else (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
+
+            flightTickerJob?.cancel()
+            audioEngine.stopAmbience()
+            if (shouldNotify && af.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
+
+            val idleSnapshot = FlightTimerEngine.reanchor(
+                snapshot = snap.copy(cabinAudioOn = false),
+                projected = projected,
+                clock = flightClock,
+                isHolding = false,
+                logs = updatedLogs.toPersisted(),
+                executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                boardingNotificationPosted = true
+            )
+            currentSnapshot = idleSnapshot
+            activeFlightStore.saveSnapshot(idleSnapshot)
+            serviceController.stop()
+            if (shouldNotify) {
+                serviceController.postBoardingReadyNotificationIfBackgrounded(
+                    nextPlan = nextPlan,
+                    stopIata = stopIata,
+                    isTechStop = projected.groundStopIsTechStop,
+                    lang = lang
+                )
+            }
+
+            _ui.update {
+                it.copy(
+                    toastMessage = if (shouldNotify) {
+                        Strings.t(lang, "groundStop.toast.ready", mapOf("iata" to stopIata))
+                    } else it.toastMessage,
+                    activeFlight = af.copy(
+                        currentLegIndex = projected.currentLegIndex,
+                        elapsedSec = projected.elapsedSec,
+                        totalWallTrackedSec = projected.totalWallTrackedSec,
+                        inTransit = false,
+                        transitRemainingSec = 0,
+                        transitTotalSec = 0,
+                        telemetry = projected.telemetry,
+                        logs = updatedLogs,
+                        cabinAudioOn = false,
+                        executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                        groundStopAirportIata = stopIata,
+                        groundStopIsTechStop = projected.groundStopIsTechStop,
+                        boardingNotificationPosted = true
                     )
                 )
             }
@@ -1603,11 +1811,15 @@ class FocusFlightViewModel(
                     completedAtEpochMs = leg.arrivedAtEpochMs
                 )
                 persistFlightRecordAndLockLocationSync(legRecord, leg.plan.dest.iata)
-                val msg = if (lang == AppLang.EN) {
-                    "Arrived ${leg.plan.dest.iata}. Transit layover (${leg.plan.layoverAfterMin}m)."
-                } else {
-                    "已降落 ${leg.plan.dest.iata}，轉機候機 ${leg.plan.layoverAfterMin} 分。"
-                }
+                val isTech = leg.plan.isTechStopLeg || leg.plan.operationMode == OperationMode.CHARTER_PRIVATE
+                val msg = Strings.t(
+                    lang,
+                    if (isTech) "groundStop.log.enteredTech" else "groundStop.log.enteredLayover",
+                    mapOf(
+                        "iata" to leg.plan.dest.iata,
+                        "dur" to AviationEngine.formatDurationCompact(leg.plan.layoverAfterMin)
+                    )
+                )
                 updatedLogs.add(0, FlightLogLine(currentZulu(), msg))
             }
 
@@ -1665,7 +1877,7 @@ class FocusFlightViewModel(
                 return
             }
 
-            // Still continuing in transit or on the next leg after intermediate arrival
+            // Still continuing in ground stop or on the next leg after intermediate arrival
             audioEngine.setPhase(projected.currentPhase)
             lastAnnouncedPhase = projected.telemetry.phase
             lastAnnouncedWaypoint = null
@@ -1693,17 +1905,332 @@ class FocusFlightViewModel(
                         transitRemainingSec = projected.transitRemainingSec,
                         transitTotalSec = projected.transitTotalSec,
                         telemetry = projected.telemetry,
-                        logs = trimmedLogs
+                        logs = trimmedLogs,
+                        executionState = projected.executionState,
+                        groundStopAirportIata = projected.groundStopAirportIata,
+                        groundStopIsTechStop = projected.groundStopIsTechStop,
+                        boardingNotificationPosted = reanchored.boardingNotificationPosted
                     )
                 )
             }
         }
     }
 
+    fun deplaneAndRest() {
+        val st = _ui.value
+        val af = st.activeFlight ?: return
+        val snap = currentSnapshot ?: return
+        if (af.arrivalRecordPending != null || af.executionState != FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS) return
+
+        val projected = FlightTimerEngine.project(snap, flightClock) ?: return
+        if (projected.executionState == FlightExecutionState.FLYING) {
+            viewModelScope.launch { processFlightTick() }
+            return
+        }
+        if (projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE || projected.groundStopRemainingSec <= 0) {
+            viewModelScope.launch { transitionToReadyForBoardingIdle(snap, af, projected, st.lang) }
+            return
+        }
+
+        val stopIata = projected.groundStopAirportIata.ifBlank { projected.activePlan.dest.iata }
+        val msg = Strings.t(st.lang, "groundStop.log.deplaned", mapOf("iata" to stopIata))
+        val updatedLogs = (listOf(FlightLogLine(currentZulu(), msg, isAlert = true)) + af.logs).take(30)
+
+        audioEngine.stopAmbience()
+        val reanchored = FlightTimerEngine.reanchor(
+            snapshot = snap.copy(cabinAudioOn = false),
+            projected = projected,
+            clock = flightClock,
+            isHolding = false,
+            logs = updatedLogs.toPersisted(),
+            executionState = FlightExecutionState.GROUND_STOP_DEPLANED_REST,
+            boardingNotificationPosted = false
+        )
+        setAndPersistSnapshot(
+            snapshot = reanchored,
+            onPersisted = {
+                serviceController.startOrSync(
+                    FlightNotificationSummary.from(
+                        reanchored,
+                        projected.copy(executionState = FlightExecutionState.GROUND_STOP_DEPLANED_REST)
+                    )
+                )
+            }
+        )
+
+        _ui.update { cur ->
+            val curAf = cur.activeFlight ?: return@update cur
+            cur.copy(
+                activeFlight = curAf.copy(
+                    elapsedSec = projected.elapsedSec,
+                    totalWallTrackedSec = projected.totalWallTrackedSec,
+                    inTransit = true,
+                    transitRemainingSec = projected.groundStopRemainingSec,
+                    transitTotalSec = projected.groundStopTotalSec,
+                    telemetry = projected.telemetry,
+                    cabinAudioOn = false,
+                    logs = updatedLogs,
+                    executionState = FlightExecutionState.GROUND_STOP_DEPLANED_REST,
+                    groundStopAirportIata = stopIata,
+                    groundStopIsTechStop = projected.groundStopIsTechStop,
+                    boardingNotificationPosted = false
+                )
+            )
+        }
+    }
+
+    fun returnOnboardFromRest() {
+        val st = _ui.value
+        val af = st.activeFlight ?: return
+        val snap = currentSnapshot ?: return
+        if (af.arrivalRecordPending != null || af.executionState != FlightExecutionState.GROUND_STOP_DEPLANED_REST) return
+
+        val projected = FlightTimerEngine.project(snap, flightClock) ?: return
+        if (projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE ||
+            projected.groundStopReadyTriggered ||
+            projected.groundStopRemainingSec <= 0
+        ) {
+            viewModelScope.launch { transitionToReadyForBoardingIdle(snap, af, projected, st.lang) }
+            return
+        }
+
+        val msg = Strings.t(st.lang, "groundStop.log.returned")
+        val updatedLogs = (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
+        val reanchored = FlightTimerEngine.reanchor(
+            snapshot = snap,
+            projected = projected,
+            clock = flightClock,
+            isHolding = false,
+            logs = updatedLogs.toPersisted(),
+            executionState = FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS,
+            boardingNotificationPosted = false
+        )
+        setAndPersistSnapshot(
+            snapshot = reanchored,
+            onPersisted = {
+                serviceController.cancelBoardingReadyNotification()
+                serviceController.startOrSync(
+                    FlightNotificationSummary.from(
+                        reanchored,
+                        projected.copy(executionState = FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS)
+                    )
+                )
+            }
+        )
+
+        _ui.update { cur ->
+            val curAf = cur.activeFlight ?: return@update cur
+            cur.copy(
+                activeFlight = curAf.copy(
+                    elapsedSec = projected.elapsedSec,
+                    totalWallTrackedSec = projected.totalWallTrackedSec,
+                    inTransit = true,
+                    transitRemainingSec = projected.groundStopRemainingSec,
+                    transitTotalSec = projected.groundStopTotalSec,
+                    telemetry = projected.telemetry,
+                    logs = updatedLogs,
+                    executionState = FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS,
+                    groundStopAirportIata = projected.groundStopAirportIata.ifBlank { projected.activePlan.dest.iata },
+                    groundStopIsTechStop = projected.groundStopIsTechStop,
+                    boardingNotificationPosted = false
+                )
+            )
+        }
+    }
+
+    fun boardNextLegFromIdle() {
+        val st = _ui.value
+        val af = st.activeFlight ?: return
+        val snap = currentSnapshot ?: return
+        if (af.executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE) return
+        val nextIdx = snap.currentLegIndex + 1
+        if (nextIdx !in snap.plans.indices) {
+            leaveGroundStopAndChangePlan()
+            return
+        }
+
+        val nextPlan = snap.plans[nextIdx]
+        val initTel = AviationEngine.computeTelemetry(nextPlan, 0)
+        lastAnnouncedPhase = initTel.phase
+        lastAnnouncedWaypoint = null
+        audioEngine.setPhase(initTel.phase)
+        if (af.chimeEnabled) audioEngine.playSeatbeltChime(doubleTone = true)
+
+        val shouldAudio = st.account.autoCabinAudio
+        if (shouldAudio) {
+            audioEngine.setVolume(af.cabinVolume)
+            audioEngine.startAmbience()
+        }
+
+        val msg = Strings.t(
+            st.lang,
+            "groundStop.log.nextLeg",
+            mapOf("fn" to nextPlan.flightNumber, "from" to nextPlan.origin.iata, "to" to nextPlan.dest.iata)
+        )
+        val updatedLogs = (listOf(FlightLogLine(currentZulu(), msg)) + af.logs).take(30)
+
+        val nextSnapshot = snap.copy(
+            currentLegIndex = nextIdx,
+            baseElapsedSec = 0,
+            baseTotalWallTrackedSec = af.totalWallTrackedSec,
+            baseTransitRemainingSec = 0,
+            transitTotalSec = 0,
+            isHolding = false,
+            inTransit = false,
+            executionState = FlightExecutionState.FLYING,
+            baseGroundStopRemainingSec = 0,
+            groundStopTotalSec = 0,
+            groundStopAirportIata = "",
+            groundStopIsTechStop = false,
+            boardingNotificationPosted = false,
+            cabinAudioOn = shouldAudio,
+            anchorEpochMs = flightClock.nowEpochMs(),
+            anchorRealtimeMs = flightClock.nowRealtimeMs(),
+            anchorBootCount = flightClock.bootCount(),
+            logs = updatedLogs.toPersisted()
+        )
+        setAndPersistSnapshot(
+            snapshot = nextSnapshot,
+            onPersisted = {
+                serviceController.cancelBoardingReadyNotification()
+                serviceController.startOrSync(
+                    FlightNotificationSummary(
+                        flightNumber = nextPlan.flightNumber,
+                        originIata = nextPlan.origin.iata,
+                        destIata = nextPlan.dest.iata,
+                        phase = initTel.phase,
+                        remainingSec = initTel.remainingSec,
+                        progressFraction = initTel.progress.toFloat().coerceIn(0f, 1f),
+                        isHolding = false,
+                        isDiverting = false,
+                        inTransit = false,
+                        legIndex = nextIdx,
+                        totalLegs = nextSnapshot.plans.size,
+                        seat = nextPlan.seat,
+                        lang = st.lang,
+                        executionState = FlightExecutionState.FLYING
+                    )
+                )
+            }
+        )
+
+        _ui.update { cur ->
+            val curAf = cur.activeFlight ?: return@update cur
+            cur.copy(
+                activeFlight = curAf.copy(
+                    currentLegIndex = nextIdx,
+                    elapsedSec = 0,
+                    isHolding = false,
+                    inTransit = false,
+                    transitRemainingSec = 0,
+                    transitTotalSec = 0,
+                    telemetry = initTel,
+                    cabinAudioOn = shouldAudio,
+                    logs = updatedLogs,
+                    executionState = FlightExecutionState.FLYING,
+                    groundStopAirportIata = "",
+                    groundStopIsTechStop = false,
+                    boardingNotificationPosted = false
+                )
+            )
+        }
+        startFlightTicker()
+    }
+
+    /**
+     * Safely exits from [FlightExecutionState.READY_FOR_BOARDING_IDLE] so the user can change
+     * aircraft, plan a new flight, or wrap up their session.
+     * Guarantees every completed preceding leg is persisted in Room BEFORE clearing the snapshot.
+     */
+    fun leaveGroundStopAndChangePlan() {
+        val st = _ui.value
+        val af = st.activeFlight ?: return
+        if (af.executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE) return
+        val lang = st.lang
+
+        flightTickerJob?.cancel()
+        audioEngine.stopAmbience()
+        serviceController.stop()
+        serviceController.cancelArrivalNotification()
+        serviceController.cancelBoardingReadyNotification()
+
+        viewModelScope.launch {
+            val snap = currentSnapshot ?: activeFlightStore.getSnapshot()
+            val stopIata = af.groundStopAirportIata.ifBlank { af.activePlan.dest.iata }
+
+            FlightTimerCoordinator.completionMutex.withLock {
+                if (snap != null && snap.plans.isNotEmpty()) {
+                    val lastCompletedIdx = snap.currentLegIndex.coerceIn(0, snap.plans.lastIndex)
+                    val existingById = localDb.flightLogDao().getAll().associateBy { it.id }
+                    for (idx in 0..lastCompletedIdx) {
+                        val legPlan = snap.plans[idx]
+                        val recId = FlightTimerEngine.deterministicRecordId(snap.sessionId, idx, isDiverting = false)
+                        val existing = existingById[recId]
+                        if (existing == null) {
+                            val recordedWall = if (idx == lastCompletedIdx) {
+                                max(legPlan.timeline.totalSec, af.totalWallTrackedSec)
+                            } else {
+                                legPlan.timeline.totalSec
+                            }
+                            val rec = FlightTimerEngine.buildFlightRecord(
+                                sessionId = snap.sessionId,
+                                legIndex = idx,
+                                plan = legPlan,
+                                actualWallSec = recordedWall,
+                                status = "arrived",
+                                lang = lang,
+                                completedAtEpochMs = flightClock.nowEpochMs()
+                            )
+                            persistFlightRecordAndLockLocationSync(rec, legPlan.dest.iata)
+                        } else if (idx == lastCompletedIdx && af.totalWallTrackedSec > existing.actualWallSec) {
+                            val updated = existing.toModel().copy(actualWallSec = af.totalWallTrackedSec)
+                            persistFlightRecordAndLockLocationSync(updated, legPlan.dest.iata)
+                        }
+                    }
+                    profileStore.updateAccount { it.copy(currentAirport = stopIata, locationLocked = true) }
+                }
+
+                currentSnapshot = null
+                activeFlightStore.clearSnapshot()
+            }
+
+            val db = _ui.value.db
+            val stationedAirport = db?.airportByIata?.get(stopIata)
+            val nextDest = if (db != null && stationedAirport != null) {
+                if (_ui.value.dispatch.operationMode == OperationMode.CHARTER_PRIVATE) {
+                    val fleet = _ui.value.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+                    val compatAc = fleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, stationedAirport) }
+                    compatAc?.let {
+                        AviationEngine.featuredDestinationsPrivate(db, stationedAirport.iata, it, _ui.value.dispatch.durationTargetMin, limit = 1)
+                            .firstOrNull()?.dest
+                    }
+                } else {
+                    db.routes[stationedAirport.iata]?.keys
+                        ?.mapNotNull { db.airportByIata[it] }
+                        ?.maxByOrNull { it.hubScore }
+                }
+            } else null
+
+            _ui.update {
+                it.copy(
+                    activeFlight = null,
+                    activeTab = MainTab.DISPATCH,
+                    dispatch = it.dispatch.copy(
+                        origin = stationedAirport ?: it.dispatch.origin,
+                        dest = nextDest ?: it.dispatch.dest,
+                        focusGoal = ""
+                    )
+                )
+            }
+            refreshFeaturedDestinations()
+            recomputeDispatchRoute()
+        }
+    }
+
     fun toggleHoldingPattern() {
         val st = _ui.value
         val af = st.activeFlight ?: return
-        if (af.arrivalRecordPending != null) return
+        if (af.arrivalRecordPending != null || af.executionState != FlightExecutionState.FLYING) return
         val snap = currentSnapshot
         val projected = snap?.let { FlightTimerEngine.project(it, flightClock) }
 
@@ -2020,7 +2547,11 @@ class FocusFlightViewModel(
                     showDiversionSheet = false,
                     previewDivertTarget = candidate.airport,
                     telemetry = t0,
-                    logs = updatedLogs
+                    logs = updatedLogs,
+                    executionState = FlightExecutionState.FLYING,
+                    groundStopAirportIata = "",
+                    groundStopIsTechStop = false,
+                    boardingNotificationPosted = false
                 )
             )
         }
@@ -2065,6 +2596,7 @@ class FocusFlightViewModel(
         setAndPersistSnapshot(null)
         serviceController.stop()
         serviceController.cancelArrivalNotification()
+        serviceController.cancelBoardingReadyNotification()
         persistFlightRecordAndLockLocation(scoredRecord, scoredRecord.destIata)
 
         val db = st.db

@@ -59,6 +59,8 @@ class FlightTimerPersistenceTest {
         var stopCount = 0
         val postedArrivals = mutableListOf<FlightLogRecord>()
         var cancelArrivalCount = 0
+        val postedBoardingReady = mutableListOf<Triple<FlightPlan, String, Boolean>>()
+        var cancelBoardingReadyCount = 0
 
         override fun startOrSync(summary: FlightNotificationSummary) {
             startedSummaries.add(summary)
@@ -74,6 +76,19 @@ class FlightTimerPersistenceTest {
 
         override fun cancelArrivalNotification() {
             cancelArrivalCount += 1
+        }
+
+        override fun postBoardingReadyNotificationIfBackgrounded(
+            nextPlan: FlightPlan,
+            stopIata: String,
+            isTechStop: Boolean,
+            lang: AppLang
+        ) {
+            postedBoardingReady.add(Triple(nextPlan, stopIata, isTechStop))
+        }
+
+        override fun cancelBoardingReadyNotification() {
+            cancelBoardingReadyCount += 1
         }
     }
 

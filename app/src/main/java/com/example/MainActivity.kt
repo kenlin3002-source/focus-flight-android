@@ -68,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AviationEngine
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
+import com.example.timer.FlightExecutionState
 import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
 import com.example.ui.MainTab
@@ -556,13 +557,32 @@ private fun FocusTopBar(
         // Dynamic-Island live flight pill when flying, else clean current station + Zulu clock
         val af = ui.activeFlight
         if (af != null) {
+            val stopIata = af.groundStopAirportIata.ifBlank { af.activePlan.dest.iata }
+            val dotColor = when {
+                af.isHolding || af.executionState == FlightExecutionState.GROUND_STOP_DEPLANED_REST -> palette.semanticAmber
+                af.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE -> palette.accent
+                else -> palette.semanticGreen
+            }
+            val pillLabel = when (af.executionState) {
+                FlightExecutionState.GROUND_STOP_DEPLANED_REST -> "${Strings.t(ui.lang, "groundStop.pill.rest")} · $stopIata"
+                FlightExecutionState.READY_FOR_BOARDING_IDLE -> "${Strings.t(ui.lang, "groundStop.pill.ready")} · $stopIata"
+                FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS -> stopIata
+                FlightExecutionState.FLYING -> af.activePlan.flightNumber
+            }
+            val pillTime = when (af.executionState) {
+                FlightExecutionState.READY_FOR_BOARDING_IDLE -> null
+                FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS,
+                FlightExecutionState.GROUND_STOP_DEPLANED_REST -> AviationEngine.formatHms(af.groundStopRemainingSec)
+                FlightExecutionState.FLYING -> AviationEngine.formatHms(af.telemetry.remainingSec)
+            }
             Row(
                 modifier = Modifier
                     .graphicsLayer { alpha = chromeAlphaProvider() }
                     .clip(CircleShape)
                     .background(palette.dockGlass)
                     .border(0.75.dp, palette.glassRimStart, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("topbar_live_flight_pill"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -570,19 +590,21 @@ private fun FocusTopBar(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (af.isHolding) palette.semanticAmber else palette.semanticGreen)
+                        .background(dotColor)
                 )
                 Text(
-                    text = af.activePlan.flightNumber,
+                    text = pillLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = palette.textPrimary
                 )
-                Text("·", color = palette.textMuted)
-                Text(
-                    text = AviationEngine.formatHms(if (af.inTransit) af.transitRemainingSec else af.telemetry.remainingSec),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textPrimary
-                )
+                if (pillTime != null) {
+                    Text("·", color = palette.textMuted)
+                    Text(
+                        text = pillTime,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textPrimary
+                    )
+                }
             }
         } else {
             Row(

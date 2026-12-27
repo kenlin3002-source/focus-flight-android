@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,8 +49,40 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
+ * Pure single-line itinerary summary shown inside the fixed-height strip above the ticket card.
+ * Example (tech stop): `TPE → KEF · TECH STOP 35m → LHR`
+ */
+internal fun buildItineraryStripText(plans: List<FlightPlan>, lang: AppLang): String {
+    if (plans.isEmpty()) return ""
+    if (plans.size == 1) {
+        val p = plans.first()
+        val nonstop = Strings.t(lang, "bp.strip.nonstop")
+        val dur = AviationEngine.formatDurationCompact(p.blockMin)
+        return "${p.origin.iata} → ${p.dest.iata} · $nonstop $dur"
+    }
+    val sb = StringBuilder()
+    plans.forEachIndexed { idx, p ->
+        if (idx == 0) sb.append(p.origin.iata)
+        sb.append(" → ").append(p.dest.iata)
+        if (idx < plans.lastIndex && p.layoverAfterMin > 0) {
+            val dur = AviationEngine.formatDurationCompact(p.layoverAfterMin)
+            val isTech = p.isTechStopLeg || p.operationMode == OperationMode.CHARTER_PRIVATE
+            val stopLabel = Strings.t(
+                lang,
+                if (isTech) "bp.strip.techStop" else "bp.strip.layover",
+                mapOf("dur" to dur)
+            )
+            sb.append(" · ").append(stopLabel)
+        }
+    }
+    return sb.toString()
+}
+
+/**
  * Full-fidelity iOS Liquid Glass e-Boarding Pass Sheet:
  * - High-opacity frosted glass sheet (ZERO underlying text bleed!)
+ * - Unified fixed visual height across direct, 1–2 stop layovers, and tech stops via a
+ *   fixed-height single-line itinerary strip positioned above the perforated ticket card.
  * - Editable passenger name, Date, Timezones, Distance, Boarding/Closes/Zone/Seq,
  *   Mini Aircraft + ATC Route, Baggage & Focus Goal Remarks, 2D PDF417 + BCBP, and Tear-off Stub QR Code.
  */
@@ -100,33 +134,96 @@ fun BoardingPassSheet(
             ) {
                 IosSheetGrabber()
 
-                // Multi-leg switcher & layover badge
-                if (plans.size > 1) {
-                    IosSegmentedControl(
-                        options = plans.mapIndexed { idx, p ->
-                            idx to Strings.t(
-                                lang,
-                                "bp.legTab",
-                                mapOf("num" to (idx + 1), "from" to p.origin.iata, "to" to p.dest.iata)
-                            )
-                        },
-                        selected = activeLegIdx,
-                        onSelect = onSelectLeg
-                    )
-                    if (plan.layoverAfterMin > 0) {
-                        val isTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
-                        IosBadgePill(
-                            text = Strings.t(
-                                lang,
-                                if (isTech) "bp.techStopPill" else "bp.layoverPill",
-                                mapOf("iata" to plan.dest.iata, "dur" to AviationEngine.formatDurationCompact(plan.layoverAfterMin))
-                            ),
-                            color = palette.accent,
-                            mono = true,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .testTag("bp_stop_pill")
+                // Fixed-height single-line itinerary strip above the ticket card:
+                // guarantees identical sheet & card height across nonstop, 1–2 stop layovers, and tech stops.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(palette.tonalFill)
+                        .border(
+                            0.65.dp,
+                            palette.glassRimStart.copy(alpha = if (palette.isDark) 0.24f else 0.55f),
+                            CircleShape
                         )
+                        .padding(horizontal = 10.dp)
+                        .testTag("bp_itinerary_strip"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (plans.size == 1) {
+                        Text(
+                            text = buildItineraryStripText(plans, lang),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            ),
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            plans.forEachIndexed { idx, legPlan ->
+                                val isActiveLeg = idx == activeLegIdx
+                                val legLabel = if (idx == 0) {
+                                    "${legPlan.origin.iata} → ${legPlan.dest.iata}"
+                                } else {
+                                    "→ ${legPlan.dest.iata}"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isActiveLeg) palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.16f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable { onSelectLeg(idx) }
+                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                        .testTag("bp_leg_chip_$idx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = legLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFont,
+                                            fontWeight = if (isActiveLeg) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = if (isActiveLeg) palette.accent else palette.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (idx < plans.lastIndex && legPlan.layoverAfterMin > 0) {
+                                    val isTech = legPlan.isTechStopLeg || legPlan.operationMode == OperationMode.CHARTER_PRIVATE
+                                    val stopText = Strings.t(
+                                        lang,
+                                        if (isTech) "bp.strip.techStop" else "bp.strip.layover",
+                                        mapOf("dur" to AviationEngine.formatDurationCompact(legPlan.layoverAfterMin))
+                                    )
+                                    Text(
+                                        text = "· $stopText",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.5.sp
+                                        ),
+                                        color = palette.accent,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = if (idx == 0) Modifier.testTag("bp_stop_pill") else Modifier
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -170,12 +267,16 @@ fun BoardingPassSheet(
                                 Text(
                                     text = if (isPrivate) Strings.t(lang, "bp.privateHeader") else plan.airline.displayName(lang),
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (isPrivate) Strings.t(lang, "bp.privateSub") else plan.airline.alliance.ifBlank { plan.cabin },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -204,7 +305,9 @@ fun BoardingPassSheet(
                             Text(
                                 text = plan.origin.displayCity(lang),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${plan.depLocal} ${plan.origin.tzLabel()}",
@@ -245,7 +348,9 @@ fun BoardingPassSheet(
                             Text(
                                 text = plan.dest.displayCity(lang),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             val dayTag = when {
                                 plan.dayOffset > 0 -> " +${plan.dayOffset}"
@@ -365,7 +470,9 @@ fun BoardingPassSheet(
                             Text(
                                 text = "STATUS CONFIRMED · ${plan.baggage}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
-                                color = palette.textMuted
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (plan.focusGoal.isNotBlank()) {
                                 Text(
@@ -452,15 +559,13 @@ fun BoardingPassSheet(
                                     }
                                 }
                             }
-                            if (plan.bcbpString.isNotBlank()) {
-                                Text(
-                                    text = plan.bcbpString,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
-                                    color = palette.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = plan.bcbpString.ifBlank { " " },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         // Deterministic 2D QR Code Stub
