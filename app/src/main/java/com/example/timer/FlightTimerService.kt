@@ -1,7 +1,9 @@
 package com.example.timer
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -75,6 +77,7 @@ class AndroidFlightTimerServiceController(private val context: Context) : Flight
             putExtra(FlightTimerService.EXTRA_EXECUTION_STATE, summary.executionState.name)
             putExtra(FlightTimerService.EXTRA_GROUND_STOP_IATA, summary.groundStopAirportIata)
             putExtra(FlightTimerService.EXTRA_GROUND_STOP_IS_TECH_STOP, summary.groundStopIsTechStop)
+            putExtra(FlightTimerService.EXTRA_TARGET_END_EPOCH_MS, summary.targetEndEpochMs)
         }
         // Defensively catch ForegroundServiceStartNotAllowedException / OEM SecurityException
         // so foreground flight execution never crashes even if background FGS start is restricted.
@@ -84,6 +87,7 @@ class AndroidFlightTimerServiceController(private val context: Context) : Flight
     }
 
     override fun stop() {
+        FlightTimerService.cancelWakeupAlarm(appContext)
         runCatching {
             appContext.stopService(Intent(appContext, FlightTimerService::class.java))
         }
@@ -149,6 +153,8 @@ class FlightTimerService : Service() {
     private var emptyGraceTicksRemaining = 0
 
     private var lastNotificationSignature: String? = null
+    private var scheduledAlarmEpochMs: Long = 0L
+    private var lastDivertingState: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -164,9 +170,19 @@ class FlightTimerService : Service() {
 
         // Android 12–16 requires calling startForeground() synchronously inside onStartCommand().
         val initialSummary = intent?.let(::parseSummaryFromIntent)
+            ?: latestSnapshot?.let { snap ->
+                FlightTimerEngine.project(snap, clock)?.let { proj ->
+                    FlightNotificationSummary.from(snap, proj)
+                }
+            }
         if (initialSummary != null) {
             startedWithExplicitSummary = true
             emptyGraceTicksRemaining = 2
+            lastNotificationSignature = FlightTimerNotification.notificationSignature(initialSummary)
+            syncWakeupAlarm(
+                targetEndEpochMs = if (initialSummary.isActivelyCountingDown) initialSummary.targetEndEpochMs else 0L,
+                isDiverting = initialSummary.isDiverting
+            )
         }
         val initialNotification = if (initialSummary != null) {
             FlightTimerNotification.buildOngoingNotification(applicationContext, initialSummary)
@@ -174,6 +190,20 @@ class FlightTimerService : Service() {
             FlightTimerNotification.buildBootstrapNotification(applicationContext)
         }
         startForegroundSafe(initialNotification)
+
+        if (intent?.action == ACTION_ALARM_WAKEUP) {
+            serviceScope.launch {
+                val snap = snapshotStore.getSnapshot()
+                if (snap == null || snap.arrivalRecordPending != null || snap.resolvedExecutionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+                    stopForegroundAndSelf()
+                } else {
+                    latestSnapshot = snap
+                    hasReceivedInitialSnapshot = true
+                    hasSeenActiveSnapshot = true
+                    refreshNotificationTick(snap)
+                }
+            }
+        }
 
         ensureLoopsRunning()
         return START_STICKY
@@ -183,6 +213,14 @@ class FlightTimerService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        val snap = latestSnapshot
+        if (snap == null ||
+            snap.isHolding ||
+            snap.arrivalRecordPending != null ||
+            snap.resolvedExecutionState == FlightExecutionState.READY_FOR_BOARDING_IDLE
+        ) {
+            clearWakeupAlarm()
+        }
         observerJob?.cancel()
         tickerJob?.cancel()
         serviceScope.cancel()
@@ -266,10 +304,12 @@ class FlightTimerService : Service() {
         }
 
         val summary = FlightNotificationSummary.from(snapshot, projected)
-        val sig = "${summary.flightNumber}|${summary.originIata}|${summary.destIata}|${summary.phase.code}|" +
-            "${summary.remainingSec}|${summary.isHolding}|${summary.isDiverting}|${summary.inTransit}|${summary.legIndex}|" +
-            "${summary.executionState.name}|${summary.groundStopAirportIata}|${summary.groundStopIsTechStop}"
+        syncWakeupAlarm(
+            targetEndEpochMs = if (summary.isActivelyCountingDown) summary.targetEndEpochMs else 0L,
+            isDiverting = summary.isDiverting
+        )
 
+        val sig = FlightTimerNotification.notificationSignature(summary)
         if (sig != lastNotificationSignature) {
             lastNotificationSignature = sig
             val notif = FlightTimerNotification.buildOngoingNotification(applicationContext, summary)
@@ -410,7 +450,31 @@ class FlightTimerService : Service() {
         }
     }
 
+    private fun syncWakeupAlarm(targetEndEpochMs: Long, isDiverting: Boolean) {
+        if (isDiverting != lastDivertingState) {
+            lastDivertingState = isDiverting
+            // Cancel prior alarm immediately on divert state transition before scheduling any new target
+            clearWakeupAlarm()
+        }
+        if (targetEndEpochMs <= 0L) {
+            clearWakeupAlarm()
+            return
+        }
+        if (scheduledAlarmEpochMs != targetEndEpochMs) {
+            scheduledAlarmEpochMs = targetEndEpochMs
+            scheduleWakeupAlarm(applicationContext, targetEndEpochMs)
+        }
+    }
+
+    private fun clearWakeupAlarm() {
+        if (scheduledAlarmEpochMs != 0L) {
+            scheduledAlarmEpochMs = 0L
+        }
+        cancelWakeupAlarm(applicationContext)
+    }
+
     private fun stopForegroundAndSelf() {
+        clearWakeupAlarm()
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
@@ -444,13 +508,17 @@ class FlightTimerService : Service() {
             lang = AppLang.fromCode(intent.getStringExtra(EXTRA_LANG_CODE)),
             executionState = execState,
             groundStopAirportIata = intent.getStringExtra(EXTRA_GROUND_STOP_IATA) ?: "",
-            groundStopIsTechStop = intent.getBooleanExtra(EXTRA_GROUND_STOP_IS_TECH_STOP, false)
+            groundStopIsTechStop = intent.getBooleanExtra(EXTRA_GROUND_STOP_IS_TECH_STOP, false),
+            targetEndEpochMs = intent.getLongExtra(EXTRA_TARGET_END_EPOCH_MS, 0L)
         )
     }
 
     companion object {
         const val ACTION_START_OR_SYNC = "com.example.timer.ACTION_START_OR_SYNC"
         const val ACTION_STOP = "com.example.timer.ACTION_STOP"
+        const val ACTION_ALARM_WAKEUP = "com.example.timer.ACTION_ALARM_WAKEUP"
+
+        const val REQUEST_CODE_WAKEUP_ALARM = 3199
 
         const val EXTRA_FLIGHT_NUMBER = "extra_flight_number"
         const val EXTRA_ORIGIN_IATA = "extra_origin_iata"
@@ -468,5 +536,62 @@ class FlightTimerService : Service() {
         const val EXTRA_EXECUTION_STATE = "extra_execution_state"
         const val EXTRA_GROUND_STOP_IATA = "extra_ground_stop_iata"
         const val EXTRA_GROUND_STOP_IS_TECH_STOP = "extra_ground_stop_is_tech_stop"
+        const val EXTRA_TARGET_END_EPOCH_MS = "extra_target_end_epoch_ms"
+
+        internal fun buildWakeupPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context.applicationContext, FlightTimerService::class.java).apply {
+                action = ACTION_ALARM_WAKEUP
+            }
+            return PendingIntent.getForegroundService(
+                context.applicationContext,
+                REQUEST_CODE_WAKEUP_ALARM,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        internal fun scheduleWakeupAlarm(context: Context, triggerAtEpochMs: Long) {
+            if (triggerAtEpochMs <= 0L) return
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pendingIntent = buildWakeupPendingIntent(context)
+            runCatching {
+                val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    alarmManager.canScheduleExactAlarms()
+                } else {
+                    true
+                }
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtEpochMs,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtEpochMs,
+                        pendingIntent
+                    )
+                }
+            }.onFailure {
+                // Fallback if OEM throws SecurityException despite canScheduleExactAlarms()
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtEpochMs,
+                        pendingIntent
+                    )
+                }
+            }
+        }
+
+        internal fun cancelWakeupAlarm(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pendingIntent = buildWakeupPendingIntent(context)
+            runCatching {
+                alarmManager.cancel(pendingIntent)
+                pendingIntent.cancel()
+            }
+        }
     }
 }

@@ -38,9 +38,31 @@ data class FlightNotificationSummary(
     val lang: AppLang = AppLang.ZH_HANT,
     val executionState: FlightExecutionState = if (inTransit) FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS else FlightExecutionState.FLYING,
     val groundStopAirportIata: String = "",
-    val groundStopIsTechStop: Boolean = false
+    val groundStopIsTechStop: Boolean = false,
+    val targetEndEpochMs: Long = 0L
 ) {
+    val isActivelyCountingDown: Boolean
+        get() = !isHolding &&
+            executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE &&
+            targetEndEpochMs > 0L
+
     companion object {
+        fun computeTargetEndEpochMs(
+            snapshot: ActiveFlightSnapshot,
+            projected: ProjectedFlightProgress
+        ): Long {
+            if (snapshot.isHolding ||
+                projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE ||
+                projected.finalLegArrived ||
+                projected.alreadyPersistedArrival
+            ) {
+                return 0L
+            }
+            val totalRemainingFromAnchorSec =
+                projected.deltaSecApplied.toLong() + projected.remainingDisplaySec.coerceAtLeast(0).toLong()
+            return snapshot.anchorEpochMs + totalRemainingFromAnchorSec * 1_000L
+        }
+
         fun from(
             snapshot: ActiveFlightSnapshot,
             projected: ProjectedFlightProgress
@@ -62,7 +84,8 @@ data class FlightNotificationSummary(
                 lang = AppLang.fromCode(snapshot.languageCode),
                 executionState = projected.executionState,
                 groundStopAirportIata = projected.groundStopAirportIata,
-                groundStopIsTechStop = projected.groundStopIsTechStop
+                groundStopIsTechStop = projected.groundStopIsTechStop,
+                targetEndEpochMs = computeTargetEndEpochMs(snapshot, projected)
             )
         }
     }
@@ -158,31 +181,69 @@ object FlightTimerNotification {
         return title to text
     }
 
+    private val CHRONOMETER_REM_SUFFIX_REGEX = Regex("""\s*·\s*(剩餘\s+\S+|\S+\s+left)$""")
+
+    /**
+     * Stable notification signature used to avoid 1-per-second NotificationManager.notify() IPC.
+     * Excludes per-second [FlightNotificationSummary.remainingSec] when actively counting down,
+     * relying on Android's native countdown chronometer anchored at [FlightNotificationSummary.targetEndEpochMs].
+     */
+    fun notificationSignature(summary: FlightNotificationSummary): String {
+        val anchorPart = if (summary.isActivelyCountingDown) {
+            "END:${summary.targetEndEpochMs}"
+        } else {
+            "HOLD:${summary.remainingSec}"
+        }
+        return "${summary.flightNumber}|${summary.originIata}|${summary.destIata}|${summary.phase.code}|" +
+            "$anchorPart|${summary.isHolding}|${summary.isDiverting}|${summary.inTransit}|${summary.legIndex}|" +
+            "${summary.totalLegs}|${summary.seat}|${summary.lang.code}|" +
+            "${summary.executionState.name}|${summary.groundStopAirportIata}|${summary.groundStopIsTechStop}"
+    }
+
     fun buildOngoingNotification(
         context: Context,
         summary: FlightNotificationSummary
     ): Notification {
         ensureChannels(context, summary.lang)
-        val (title, text) = formatOngoingContent(summary)
+        val (title, fullText) = formatOngoingContent(summary)
+        val useChronometer = summary.isActivelyCountingDown
+        val displayText = if (useChronometer) {
+            fullText.replace(CHRONOMETER_REM_SUFFIX_REGEX, "").ifBlank { fullText }
+        } else {
+            fullText
+        }
         val progress = (summary.progressFraction * 1000f).roundToInt().coerceIn(0, 1000)
 
-        return NotificationCompat.Builder(context, CHANNEL_ONGOING)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING)
             .setSmallIcon(R.drawable.ic_notification_seat31f)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(displayText)
             .setSubText("SEAT ${summary.seat}")
             .setContentIntent(buildOpenAppPendingIntent(context))
             .setOngoing(true)
             .setAutoCancel(false)
             .setSilent(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setProgress(1000, progress, false)
-            .build()
+
+        if (useChronometer) {
+            builder
+                .setShowWhen(true)
+                .setWhen(summary.targetEndEpochMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        } else {
+            builder
+                .setShowWhen(false)
+                .setUsesChronometer(false)
+                .setChronometerCountDown(false)
+        }
+
+        return builder.build()
     }
 
     fun buildBootstrapNotification(context: Context, lang: AppLang = AppLang.ZH_HANT): Notification {
