@@ -85,8 +85,27 @@ data class Aircraft(
     val climbMin: Int,
     val descentMin: Int,
     val climbDistKm: Int,
-    val descentDistKm: Int
+    val descentDistKm: Int,
+    val operationRole: String = ROLE_COMMERCIAL,
+    val minRunwaySize: Int = 2,
+    val serviceCeilingFt: Int = 41000,
+    val ferryRangeKm: Int? = null,
+    val airRefuelCapable: Boolean = false
 ) {
+    companion object {
+        const val ROLE_COMMERCIAL = "commercial"
+        const val ROLE_PRIVATE = "private"
+        const val ROLE_MILITARY_FIGHTER = "military_fighter"
+        const val ROLE_MILITARY_TRANSPORT = "military_transport"
+
+        val ALL_ROLES: Set<String> = setOf(
+            ROLE_COMMERCIAL,
+            ROLE_PRIVATE,
+            ROLE_MILITARY_FIGHTER,
+            ROLE_MILITARY_TRANSPORT
+        )
+    }
+
     fun displayCategory(lang: AppLang): String = if (lang == AppLang.EN) {
         when (category.lowercase()) {
             "turboprop" -> "Regional Turboprop"
@@ -94,6 +113,11 @@ data class Aircraft(
             "narrowbody" -> "Narrowbody"
             "widebody" -> "Widebody"
             "super" -> "Superjumbo"
+            "cargo" -> "Widebody Freighter"
+            "utility" -> "Utility / STOL Charter"
+            "business" -> "Business Jet"
+            "fighter" -> "Fighter Jet"
+            "transport" -> "Military Airlifter"
             else -> category.replaceFirstChar { it.uppercase() }
         }
     } else categoryZh.ifBlank { category }

@@ -660,7 +660,19 @@ object AviationEngine {
         }
     }
 
-    // ---------- Strict Airline Fleet Filtering ----------
+    // ---------- Strict Airline Fleet Filtering & Role/Runway Compatibility ----------
+
+    fun isAircraftRunwayCompatible(aircraft: Aircraft, airport: Airport): Boolean =
+        airport.size >= aircraft.minRunwaySize
+
+    fun isAircraftRouteRunwayCompatible(aircraft: Aircraft, origin: Airport, dest: Airport): Boolean =
+        isAircraftRunwayCompatible(aircraft, origin) && isAircraftRunwayCompatible(aircraft, dest)
+
+    fun getAircraftByRole(db: AviationDatabase, roles: Set<String>): List<Aircraft> {
+        if (roles.isEmpty()) return emptyList()
+        val normalized = roles.mapTo(HashSet(roles.size)) { it.trim().lowercase() }
+        return db.aircraftList.filter { it.operationRole.lowercase() in normalized }
+    }
 
     fun isAircraftWithinCorridorRange(aircraft: Aircraft, corridor: AirwayCorridor): Boolean =
         corridor.totalKm <= aircraft.maxRangeKm
@@ -680,7 +692,10 @@ object AviationEngine {
         val key = "${origin.iata}-${dest.iata}"
         val overrideCodes = db.routeEquipmentOverrides[key]?.get(airlineCode)
         if (!overrideCodes.isNullOrEmpty()) {
-            val matched = overrideCodes.mapNotNull { db.aircraftByCode[it] }.distinctBy { it.code }
+            val matched = overrideCodes
+                .mapNotNull { db.aircraftByCode[it] }
+                .filter { it.operationRole == Aircraft.ROLE_COMMERCIAL }
+                .distinctBy { it.code }
             if (matched.isNotEmpty()) return matched
         }
 
@@ -689,11 +704,17 @@ object AviationEngine {
         val airline = db.airlineByIata[airlineCode]
         val fleet = (airline?.fleet?.takeIf { it.isNotEmpty() } ?: listOf("A320", "B738"))
             .mapNotNull { db.aircraftByCode[it] }
+            .filter { it.operationRole == Aircraft.ROLE_COMMERCIAL }
             .distinctBy { it.code }
 
         val capable = fleet.filter { it.maxRangeKm >= distKm }
             .ifEmpty { fleet.sortedByDescending { it.maxRangeKm }.take(2) }
-            .ifEmpty { listOfNotNull(db.aircraftByCode["A320"] ?: db.aircraftList.firstOrNull()) }
+            .ifEmpty {
+                listOfNotNull(
+                    db.aircraftByCode["A320"]?.takeIf { it.operationRole == Aircraft.ROLE_COMMERCIAL }
+                        ?: db.aircraftList.firstOrNull { it.operationRole == Aircraft.ROLE_COMMERCIAL }
+                )
+            }
 
         return when {
             distKm < 500 -> capable.sortedBy { if (it.isProp) 0 else if (it.category == "regional") 1 else 2 }
@@ -852,19 +873,107 @@ object AviationEngine {
         return "$pfx-${1000000000L + (h.toLong() * 7919L % 8999999999L)}"
     }
 
+    private val AIRCRAFT_FALLBACK_STEMS: Map<String, List<String>> = mapOf(
+        // Existing civil fleet aliases
+        "DHC6" to listOf("dh8d"),
+        "AT46" to listOf("at76"),
+        "AT76" to listOf("at76"),
+        "DH8D" to listOf("dh8d"),
+        "CRJ9" to listOf("crj9"),
+        "E175" to listOf("e190"),
+        "E190" to listOf("e190"),
+        "BCS3" to listOf("bcs3"),
+        "A319" to listOf("a320"),
+        "A320" to listOf("a320"),
+        "A321" to listOf("a321"),
+        "B737" to listOf("b738"),
+        "B738" to listOf("b738"),
+        "B38M" to listOf("b38m"),
+        "B752" to listOf("b752"),
+        "B763" to listOf("b763"),
+        "A332" to listOf("a333"),
+        "A333" to listOf("a333"),
+        "A339" to listOf("a339"),
+        "B788" to listOf("b789"),
+        "B789" to listOf("b789"),
+        "B78X" to listOf("b789"),
+        "A359" to listOf("a359"),
+        "A35K" to listOf("a359"),
+        "B772" to listOf("b77w"),
+        "B77W" to listOf("b77w"),
+        "B748" to listOf("a388"),
+        "A388" to listOf("a388"),
+        // Batch A: commercial expansion
+        "A321XLR" to listOf("a321", "a320"),
+        "B779" to listOf("b77w", "b789"),
+        "A338" to listOf("a339", "a333"),
+        "B744" to listOf("b748", "a388"),
+        "A346" to listOf("a333", "a359"),
+        "B77F" to listOf("b77w", "b763"),
+        "E195" to listOf("e190", "bcs3"),
+        "C919" to listOf("a320", "b38m"),
+        // Batch B: private business & STOL charter
+        "PC12" to listOf("dh8d", "at76"),
+        "C208" to listOf("dh8d", "at76"),
+        "PC24" to listOf("crj9", "e190"),
+        "C25C" to listOf("crj9", "e190"),
+        "E55P" to listOf("crj9", "e190"),
+        "CL35" to listOf("crj9", "bcs3"),
+        "G650" to listOf("crj9", "bcs3"),
+        "G700" to listOf("crj9", "bcs3"),
+        "GL7T" to listOf("crj9", "bcs3"),
+        // Batch C: military fighters & transports
+        "F16V" to listOf("crj9", "e190"),
+        "F15E" to listOf("crj9", "e190"),
+        "F35A" to listOf("crj9", "e190"),
+        "F22" to listOf("crj9", "e190"),
+        "EUFI" to listOf("crj9", "e190"),
+        "RFAL" to listOf("crj9", "e190"),
+        "C130" to listOf("at76", "dh8d"),
+        "A400" to listOf("at76", "dh8d"),
+        "C17" to listOf("b763", "a333"),
+        "C5M" to listOf("a388", "b77w")
+    )
+
     fun aircraftAssetPath(db: AviationDatabase, aircraftCode: String): String? {
-        val map = mapOf(
-            "DHC6" to "dh8d.png", "AT46" to "at76.png", "AT76" to "at76.png", "DH8D" to "dh8d.png",
-            "CRJ9" to "crj9.png", "E175" to "e190.png", "E190" to "e190.png", "BCS3" to "bcs3.png",
-            "A319" to "a320.png", "A320" to "a320.png", "A321" to "a321.png",
-            "B737" to "b738.png", "B738" to "b738.png", "B38M" to "b38m.png", "B752" to "b752.png",
-            "B763" to "b763.png", "A332" to "a333.png", "A333" to "a333.png", "A339" to "a339.png",
-            "B788" to "b789.png", "B789" to "b789.png", "B78X" to "b789.png",
-            "A359" to "a359.png", "A35K" to "a359.png",
-            "B772" to "b77w.png", "B77W" to "b77w.png", "B748" to "a388.png", "A388" to "a388.png"
-        )
-        val file = map[aircraftCode] ?: "${aircraftCode.lowercase()}.png"
-        return if (file in db.availableAircraftAssets) "file:///android_asset/aircraft/$file" else null
+        val normalized = aircraftCode.trim().uppercase()
+        if (normalized.isEmpty()) return null
+        val ownStem = normalized.lowercase()
+
+        val candidates = buildList {
+            // 1. Exact aircraft code always wins for zero-code WebP/PNG hot-swap
+            add(ownStem)
+            // 2. Explicit same-family / same-class fallback chain
+            AIRCRAFT_FALLBACK_STEMS[normalized]?.forEach { stem ->
+                if (stem !in this) add(stem)
+            }
+            // 3. Role-based safety net for future aircraft added to db
+            val ac = db.aircraftByCode[normalized]
+            if (ac != null) {
+                val roleDefaults = when {
+                    ac.operationRole == Aircraft.ROLE_MILITARY_FIGHTER -> listOf("crj9", "e190")
+                    ac.operationRole == Aircraft.ROLE_MILITARY_TRANSPORT && ac.isProp -> listOf("at76", "dh8d")
+                    ac.operationRole == Aircraft.ROLE_MILITARY_TRANSPORT && ac.enginesCount >= 4 -> listOf("a388", "b763")
+                    ac.operationRole == Aircraft.ROLE_MILITARY_TRANSPORT -> listOf("b763", "a333")
+                    ac.operationRole == Aircraft.ROLE_PRIVATE && ac.isProp -> listOf("dh8d", "at76")
+                    ac.operationRole == Aircraft.ROLE_PRIVATE -> listOf("crj9", "bcs3")
+                    ac.isProp -> listOf("at76", "dh8d")
+                    ac.category == "super" -> listOf("a388", "b77w")
+                    ac.category == "widebody" -> listOf("a359", "b789", "a333")
+                    ac.category == "regional" -> listOf("e190", "crj9")
+                    else -> listOf("a320", "b738")
+                }
+                roleDefaults.forEach { if (it !in this) add(it) }
+            }
+        }
+
+        for (stem in candidates) {
+            val webp = "$stem.webp"
+            if (webp in db.availableAircraftAssets) return "file:///android_asset/aircraft/$webp"
+            val png = "$stem.png"
+            if (png in db.availableAircraftAssets) return "file:///android_asset/aircraft/$png"
+        }
+        return null
     }
 
     fun airlineLogoAssetPath(db: AviationDatabase, airlineIata: String): String? {
