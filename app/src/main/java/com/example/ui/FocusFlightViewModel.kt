@@ -3355,6 +3355,7 @@ class FocusFlightViewModel(
 
     fun deleteFlightRecord(id: String) {
         viewModelScope.launch {
+            cloudRepo.recordFlightDeletion(id)
             localDb.flightLogDao().deleteById(id)
             _ui.value.cloudAuth.uid?.let { uid -> cloudRepo.deleteFlightLog(uid, id) }
             _ui.update { it.copy(selectedTicketDetail = null) }
@@ -3496,7 +3497,14 @@ class FocusFlightViewModel(
 
     fun clearLocalLogbook() {
         viewModelScope.launch {
+            val existingIds = localDb.flightLogDao().getAll().map { it.id }
+            cloudRepo.recordLogbookCleared(existingIds)
             localDb.flightLogDao().clearAll()
+            _ui.value.cloudAuth.uid?.let { uid ->
+                if (existingIds.isNotEmpty()) {
+                    cloudRepo.deleteFlightLogsBatch(uid, existingIds)
+                }
+            }
             showToast(if (_ui.value.lang == AppLang.EN) "Logbook cleared" else "已清空日誌")
         }
     }
@@ -3510,7 +3518,14 @@ class FocusFlightViewModel(
             serviceController.stop()
             serviceController.cancelArrivalNotification()
             serviceController.cancelBoardingReadyNotification()
+            val existingIds = localDb.flightLogDao().getAll().map { it.id }
+            cloudRepo.recordLogbookCleared(existingIds)
             localDb.flightLogDao().clearAll()
+            _ui.value.cloudAuth.uid?.let { uid ->
+                if (existingIds.isNotEmpty()) {
+                    cloudRepo.deleteFlightLogsBatch(uid, existingIds)
+                }
+            }
             val fresh = PilotAccount(language = _ui.value.account.language)
             profileStore.saveAccount(fresh)
             val db = _ui.value.db
@@ -3790,9 +3805,10 @@ class FocusFlightViewModel(
         cloudObserveJob?.cancel()
         cloudObserveJob = viewModelScope.launch {
             cloudRepo.observeCloudFlights(uid).collect { cloudList ->
-                if (cloudList.isNotEmpty()) {
+                val survivingCloud = cloudRepo.filterSurvivingFlights(cloudList)
+                if (survivingCloud.isNotEmpty()) {
                     val localList = localDb.flightLogDao().getAll().map { it.toModel() }
-                    val (merged, added) = BackupManager.mergeDedupe(localList, cloudList)
+                    val (merged, added) = BackupManager.mergeDedupe(localList, survivingCloud)
                     if (added > 0) {
                         localDb.flightLogDao().upsertAll(merged.map { it.toEntity() })
                     }
@@ -3804,6 +3820,15 @@ class FocusFlightViewModel(
         }
     }
 
+    internal fun attachAuthenticatedSessionForTest(
+        uid: String,
+        email: String? = null,
+        displayName: String? = null,
+        triggerSync: Boolean = false
+    ) {
+        onAuthenticatedSession(uid, email, displayName, triggerSync)
+    }
+
     fun syncCloudNow() {
         val uid = _ui.value.cloudAuth.uid ?: return
         viewModelScope.launch {
@@ -3812,7 +3837,11 @@ class FocusFlightViewModel(
             val localFlights = localDb.flightLogDao().getAll().map { it.toModel() }
             val res = cloudRepo.syncBidirectional(uid, localAcc, localFlights)
             res.onSuccess { (resolvedAcc, mergedFlights) ->
-                profileStore.saveAccount(resolvedAcc)
+                val preserved = resolvedAcc.copy(
+                    themeId = localAcc.themeId,
+                    appearanceMode = localAcc.appearanceMode
+                )
+                profileStore.saveAccount(preserved)
                 localDb.flightLogDao().upsertAll(mergedFlights.map { it.toEntity() })
                 _ui.update {
                     it.copy(

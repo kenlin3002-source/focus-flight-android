@@ -12,6 +12,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -37,32 +38,242 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 enum class OperationType { CREATE, UPDATE, DELETE, LIST, GET, WRITE }
 
-fun handleFirestoreError(
+internal const val DEFAULT_CLOUD_SEAT = "31F"
+internal const val MAX_FIRESTORE_BATCH_OPS = 500
+private const val MAX_TOMBSTONE_IDS = 2000
+private const val TOMBSTONE_PREFS_NAME = "cloud_sync_tombstones"
+private const val KEY_TOMBSTONES_JSON = "tombstones_json"
+private val USER_PATH_UID_REGEX = Regex("""(^|/)users/[^/]+""")
+
+internal fun redactFirestorePath(path: String?): String {
+    if (path.isNullOrBlank()) return ""
+    return USER_PATH_UID_REGEX.replace(path, "$1users/<redacted>")
+}
+
+internal fun formatFirestoreErrorPayload(
     exception: Exception,
     operationType: OperationType,
-    path: String?
-): Nothing {
-    val auth = Firebase.auth
-    val user = auth.currentUser
-    val payload = JSONObject().apply {
+    path: String?,
+    isDebug: Boolean = BuildConfig.DEBUG,
+    userId: String? = null,
+    email: String? = null,
+    emailVerified: Boolean = false,
+    isAnonymous: Boolean = false
+): String {
+    if (!isDebug) {
+        return JSONObject().apply {
+            put("errorType", exception.javaClass.simpleName.ifBlank { "Exception" })
+            put("operationType", operationType.name.lowercase())
+            put("path", redactFirestorePath(path))
+        }.toString()
+    }
+    return JSONObject().apply {
         put("error", exception.message ?: exception.toString())
         put("operationType", operationType.name.lowercase())
         put("path", path ?: "")
         put(
             "authInfo",
             JSONObject().apply {
-                put("userId", user?.uid ?: "")
-                put("email", user?.email ?: "")
-                put("emailVerified", user?.isEmailVerified ?: false)
-                put("isAnonymous", user?.isAnonymous ?: false)
+                put("userId", userId ?: "")
+                put("email", email ?: "")
+                put("emailVerified", emailVerified)
+                put("isAnonymous", isAnonymous)
             }
         )
     }.toString()
-    Log.e("FirestoreError", "Firestore Error: $payload", exception)
+}
+
+fun handleFirestoreError(
+    exception: Exception,
+    operationType: OperationType,
+    path: String?
+): Nothing {
+    val user = if (BuildConfig.DEBUG) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+    val payload = formatFirestoreErrorPayload(
+        exception = exception,
+        operationType = operationType,
+        path = path,
+        isDebug = BuildConfig.DEBUG,
+        userId = user?.uid,
+        email = user?.email,
+        emailVerified = user?.isEmailVerified ?: false,
+        isAnonymous = user?.isAnonymous ?: false
+    )
+    if (BuildConfig.DEBUG) {
+        Log.e("FirestoreError", "Firestore Error: $payload", exception)
+    } else {
+        Log.e("FirestoreError", "Firestore Error: $payload")
+    }
     throw RuntimeException("Firestore Error: $payload", exception)
+}
+
+internal fun sanitizeCloudFlightId(raw: String): String =
+    raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { "fl_${System.currentTimeMillis()}" }
+
+internal fun parseIsoToEpochMsOrNull(iso: String): Long? {
+    val trimmed = iso.trim()
+    if (trimmed.isEmpty()) return null
+    return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { ZonedDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { LocalDateTime.parse(trimmed).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
+}
+
+data class DeletionTombstones(
+    val deletedFlightIds: Map<String, Long> = emptyMap(),
+    val clearedBeforeEpochMs: Long = 0L
+) {
+    fun isDeleted(record: FlightLogRecord): Boolean {
+        val rawId = record.id
+        val sanitizedId = sanitizeCloudFlightId(rawId)
+        if (rawId in deletedFlightIds || sanitizedId in deletedFlightIds) {
+            return true
+        }
+        if (clearedBeforeEpochMs > 0L) {
+            val completedMs = parseIsoToEpochMsOrNull(record.completedAtIso)
+            if (completedMs != null && completedMs <= clearedBeforeEpochMs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun filterSurviving(records: List<FlightLogRecord>): List<FlightLogRecord> =
+        records.filterNot { isDeleted(it) }
+}
+
+internal class DeletionTombstoneStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        TOMBSTONE_PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
+    @Synchronized
+    fun load(): DeletionTombstones {
+        val raw = prefs.getString(KEY_TOMBSTONES_JSON, null) ?: return DeletionTombstones()
+        return runCatching {
+            val root = JSONObject(raw)
+            val clearedBefore = root.optLong("clearedBeforeEpochMs", 0L)
+            val idsObj = root.optJSONObject("deletedIds")
+            val map = LinkedHashMap<String, Long>()
+            if (idsObj != null) {
+                val keys = idsObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = idsObj.optLong(key, 0L)
+                }
+            }
+            DeletionTombstones(deletedFlightIds = map, clearedBeforeEpochMs = clearedBefore)
+        }.getOrDefault(DeletionTombstones())
+    }
+
+    @Synchronized
+    fun recordDeletion(flightId: String, deletedAtEpochMs: Long = System.currentTimeMillis()): DeletionTombstones {
+        val cur = load()
+        val updatedIds = LinkedHashMap(cur.deletedFlightIds)
+        val cleanId = sanitizeCloudFlightId(flightId)
+        updatedIds[flightId] = deletedAtEpochMs
+        updatedIds[cleanId] = deletedAtEpochMs
+        val trimmed = trimIds(updatedIds)
+        val next = cur.copy(deletedFlightIds = trimmed)
+        save(next)
+        return next
+    }
+
+    @Synchronized
+    fun recordBulkClear(
+        flightIds: Collection<String>,
+        clearedAtEpochMs: Long = System.currentTimeMillis()
+    ): DeletionTombstones {
+        val cur = load()
+        val updatedIds = LinkedHashMap(cur.deletedFlightIds)
+        for (id in flightIds) {
+            if (id.isNotBlank()) {
+                updatedIds[id] = clearedAtEpochMs
+                updatedIds[sanitizeCloudFlightId(id)] = clearedAtEpochMs
+            }
+        }
+        val next = DeletionTombstones(
+            deletedFlightIds = trimIds(updatedIds),
+            clearedBeforeEpochMs = maxOf(cur.clearedBeforeEpochMs, clearedAtEpochMs)
+        )
+        save(next)
+        return next
+    }
+
+    @Synchronized
+    fun clearAllForTests() {
+        prefs.edit().clear().commit()
+    }
+
+    private fun trimIds(ids: Map<String, Long>): Map<String, Long> {
+        if (ids.size <= MAX_TOMBSTONE_IDS) return ids
+        return ids.entries
+            .sortedByDescending { it.value }
+            .take(MAX_TOMBSTONE_IDS)
+            .associate { it.key to it.value }
+    }
+
+    private fun save(tombstones: DeletionTombstones) {
+        val root = JSONObject().apply {
+            put("clearedBeforeEpochMs", tombstones.clearedBeforeEpochMs)
+            val idsObj = JSONObject()
+            tombstones.deletedFlightIds.forEach { (id, ts) -> idsObj.put(id, ts) }
+            put("deletedIds", idsObj)
+        }
+        prefs.edit().putString(KEY_TOMBSTONES_JSON, root.toString()).apply()
+    }
+}
+
+internal data class FlightSyncPlan(
+    val mergedFlights: List<FlightLogRecord>,
+    val toUpload: List<FlightLogRecord>,
+    val toDeleteFromCloudIds: List<String>
+)
+
+internal object CloudSyncPlanner {
+    fun planFlightSync(
+        localFlights: List<FlightLogRecord>,
+        cloudFlights: List<FlightLogRecord>,
+        tombstones: DeletionTombstones
+    ): FlightSyncPlan {
+        val survivingCloud = mutableListOf<FlightLogRecord>()
+        val toDeleteFromCloudIds = mutableListOf<String>()
+
+        for (cloudRec in cloudFlights) {
+            if (tombstones.isDeleted(cloudRec)) {
+                toDeleteFromCloudIds.add(sanitizeCloudFlightId(cloudRec.id))
+            } else {
+                survivingCloud.add(cloudRec)
+            }
+        }
+
+        val cloudIds = cloudFlights.map { sanitizeCloudFlightId(it.id) }.toSet()
+        val (mergedFlights, _) = BackupManager.mergeDedupe(localFlights, survivingCloud)
+        val toUpload = localFlights.filter { sanitizeCloudFlightId(it.id) !in cloudIds }
+
+        return FlightSyncPlan(
+            mergedFlights = mergedFlights,
+            toUpload = toUpload,
+            toDeleteFromCloudIds = toDeleteFromCloudIds.distinct()
+        )
+    }
+
+    fun <T> chunkBatchOperations(
+        ops: List<T>,
+        maxOpsPerBatch: Int = MAX_FIRESTORE_BATCH_OPS
+    ): List<List<T>> {
+        val safeChunkSize = maxOpsPerBatch.coerceIn(1, MAX_FIRESTORE_BATCH_OPS)
+        return ops.chunked(safeChunkSize)
+    }
 }
 
 @Keep
@@ -76,7 +287,7 @@ data class FirestoreUserAccount(
     val avatarColor: String = "#0A84FF",
     val currentAirport: String = "TPE",
     val locationLocked: Boolean = false,
-    val defaultSeat: String = "12A",
+    val defaultSeat: String = DEFAULT_CLOUD_SEAT,
     val defaultCabin: String = "ECONOMY",
     val autoCabinAudio: Boolean = true,
     val chimeEnabled: Boolean = true,
@@ -109,7 +320,7 @@ data class FirestoreFlightLog(
     val flightNumber: String = "",
     val aircraftCode: String = "A320",
     val aircraftName: String = "",
-    val seat: String = "12A",
+    val seat: String = DEFAULT_CLOUD_SEAT,
     val blockDurationMin: Int = 60,
     val actualWallSec: Int = 0,
     val distanceKm: Int = 0,
@@ -303,9 +514,10 @@ object GoogleAuthHelper {
  * Optional Cloud Sync repository backed by the provisioned named Firestore database.
  * Strictly gated behind authenticated Firebase UID; never invoked in offline mode.
  */
-class CloudSyncRepository(context: Context) {
+open class CloudSyncRepository(context: Context) {
     private val appContext = context.applicationContext
-    val isFirebaseAvailable: Boolean
+    private val tombstoneStore = DeletionTombstoneStore(appContext)
+    open val isFirebaseAvailable: Boolean
         get() = FirebaseApp.getApps(appContext).isNotEmpty()
     private val db: FirebaseFirestore? by lazy {
         if (!isFirebaseAvailable) null
@@ -317,7 +529,23 @@ class CloudSyncRepository(context: Context) {
     private fun userDocRef(uid: String) = db?.collection("users")?.document(uid)
     private fun flightsColRef(uid: String) = userDocRef(uid)?.collection("flights")
 
-    fun observeCloudFlights(uid: String): Flow<List<FlightLogRecord>> = callbackFlow {
+    open fun recordFlightDeletion(flightId: String, deletedAtEpochMs: Long = System.currentTimeMillis()) {
+        tombstoneStore.recordDeletion(flightId, deletedAtEpochMs)
+    }
+
+    open fun recordLogbookCleared(
+        flightIds: Collection<String>,
+        clearedAtEpochMs: Long = System.currentTimeMillis()
+    ) {
+        tombstoneStore.recordBulkClear(flightIds, clearedAtEpochMs)
+    }
+
+    open fun filterSurvivingFlights(records: List<FlightLogRecord>): List<FlightLogRecord> =
+        tombstoneStore.load().filterSurviving(records)
+
+    internal fun getDeletionTombstones(): DeletionTombstones = tombstoneStore.load()
+
+    open fun observeCloudFlights(uid: String): Flow<List<FlightLogRecord>> = callbackFlow {
         val col = flightsColRef(uid)
         if (uid.isBlank() || col == null) {
             trySend(emptyList())
@@ -329,14 +557,19 @@ class CloudSyncRepository(context: Context) {
             .orderBy("completedAtIso", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    Log.e("FirestoreError", "Snapshot listener error at $path", error)
+                    val safePath = if (BuildConfig.DEBUG) path else redactFirestorePath(path)
+                    if (BuildConfig.DEBUG) {
+                        Log.e("FirestoreError", "Snapshot listener error at $safePath", error)
+                    } else {
+                        Log.e("FirestoreError", "Snapshot listener error at $safePath (${error.javaClass.simpleName})")
+                    }
                     return@addSnapshotListener
                 }
                 val list = snapshot?.documents?.mapNotNull { doc ->
                     doc.toObject(FirestoreFlightLog::class.java, ServerTimestampBehavior.ESTIMATE)
                         ?.toRecord()
                 } ?: emptyList()
-                trySend(list)
+                trySend(tombstoneStore.load().filterSurviving(list))
             }
         awaitClose { registration.remove() }
     }
@@ -367,7 +600,7 @@ class CloudSyncRepository(context: Context) {
                     "avatarColor" to account.avatarColor.ifBlank { "#0A84FF" }.take(16),
                     "currentAirport" to safeCurr,
                     "locationLocked" to account.locationLocked,
-                    "defaultSeat" to account.defaultSeat.ifBlank { "12A" }.take(6),
+                    "defaultSeat" to account.defaultSeat.ifBlank { DEFAULT_CLOUD_SEAT }.take(6),
                     "defaultCabin" to safeCabin,
                     "autoCabinAudio" to account.autoCabinAudio,
                     "chimeEnabled" to account.chimeEnabled,
@@ -386,7 +619,7 @@ class CloudSyncRepository(context: Context) {
                     "avatarColor" to account.avatarColor.ifBlank { "#0A84FF" }.take(16),
                     "currentAirport" to safeCurr,
                     "locationLocked" to account.locationLocked,
-                    "defaultSeat" to account.defaultSeat.ifBlank { "12A" }.take(6),
+                    "defaultSeat" to account.defaultSeat.ifBlank { DEFAULT_CLOUD_SEAT }.take(6),
                     "defaultCabin" to safeCabin,
                     "autoCabinAudio" to account.autoCabinAudio,
                     "chimeEnabled" to account.chimeEnabled,
@@ -445,7 +678,45 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
-    suspend fun upsertFlightLog(uid: String, record: FlightLogRecord): Result<Unit> {
+    private fun buildFlightCreateMap(uid: String, record: FlightLogRecord): Map<String, Any> =
+        mapOf<String, Any?>(
+            "userId" to uid,
+            "completedAtIso" to record.completedAtIso.take(40),
+            "originIata" to record.originIata.uppercase().filter { it in 'A'..'Z' }.take(3).padEnd(3, 'A'),
+            "originCity" to record.originCity.ifBlank { record.originIata }.take(80),
+            "originCountry" to record.originCountry.take(80).ifBlank { null },
+            "originLat" to record.originLat.coerceIn(-90.0, 90.0),
+            "originLon" to record.originLon.coerceIn(-180.0, 180.0),
+            "destIata" to record.destIata.uppercase().filter { it in 'A'..'Z' }.take(3).padEnd(3, 'A'),
+            "destCity" to record.destCity.ifBlank { record.destIata }.take(80),
+            "destCountry" to record.destCountry.take(80).ifBlank { null },
+            "destLat" to record.destLat.coerceIn(-90.0, 90.0),
+            "destLon" to record.destLon.coerceIn(-180.0, 180.0),
+            "airlineIata" to record.airlineIata.take(4),
+            "airlineName" to record.airlineName.ifBlank { "Carrier" }.take(80),
+            "airlineZh" to record.airlineZh.take(80).ifBlank { null },
+            "airlineColor" to record.airlineColor.ifBlank { "#0A84FF" }.take(16),
+            "flightNumber" to record.flightNumber.ifBlank { "FF 101" }.take(24),
+            "aircraftCode" to record.aircraftCode.take(12),
+            "aircraftName" to record.aircraftName.ifBlank { "Aircraft" }.take(80),
+            "seat" to record.seat.ifBlank { DEFAULT_CLOUD_SEAT }.take(6),
+            "blockDurationMin" to record.blockDurationMin.coerceIn(1, 3000),
+            "actualWallSec" to record.actualWallSec.coerceIn(0, 200000),
+            "distanceKm" to record.distanceKm.coerceIn(0, 45000),
+            "distanceNm" to record.distanceNm.coerceIn(0, 25000),
+            "speedMode" to record.speedMode.ifBlank { "1:1" }.take(24),
+            "focusGoal" to record.focusGoal.take(200).ifBlank { null },
+            "tagId" to record.tagId.ifBlank { "focus" }.take(40),
+            "tagLabel" to record.tagLabel.ifBlank { "專注" }.take(30),
+            "tagColor" to record.tagColor.ifBlank { "#0A84FF" }.take(16),
+            "tagIcon" to record.tagIcon.ifBlank { "✦" }.take(12),
+            "focusScore" to record.focusScore?.coerceIn(0, 100),
+            "status" to if (record.status == "diverted") "diverted" else "arrived",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null }.mapValues { it.value!! }
+
+    open suspend fun upsertFlightLog(uid: String, record: FlightLogRecord): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
         val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val safeDocId = sanitizeFlightId(record.id)
@@ -454,43 +725,7 @@ class CloudSyncRepository(context: Context) {
             val docRef = col.document(safeDocId)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val rawMap = mapOf<String, Any?>(
-                    "userId" to uid,
-                    "completedAtIso" to record.completedAtIso.take(40),
-                    "originIata" to record.originIata.uppercase().filter { it in 'A'..'Z' }.take(3).padEnd(3, 'A'),
-                    "originCity" to record.originCity.ifBlank { record.originIata }.take(80),
-                    "originCountry" to record.originCountry.take(80).ifBlank { null },
-                    "originLat" to record.originLat.coerceIn(-90.0, 90.0),
-                    "originLon" to record.originLon.coerceIn(-180.0, 180.0),
-                    "destIata" to record.destIata.uppercase().filter { it in 'A'..'Z' }.take(3).padEnd(3, 'A'),
-                    "destCity" to record.destCity.ifBlank { record.destIata }.take(80),
-                    "destCountry" to record.destCountry.take(80).ifBlank { null },
-                    "destLat" to record.destLat.coerceIn(-90.0, 90.0),
-                    "destLon" to record.destLon.coerceIn(-180.0, 180.0),
-                    "airlineIata" to record.airlineIata.take(4),
-                    "airlineName" to record.airlineName.ifBlank { "Carrier" }.take(80),
-                    "airlineZh" to record.airlineZh.take(80).ifBlank { null },
-                    "airlineColor" to record.airlineColor.ifBlank { "#0A84FF" }.take(16),
-                    "flightNumber" to record.flightNumber.ifBlank { "FF 101" }.take(24),
-                    "aircraftCode" to record.aircraftCode.take(12),
-                    "aircraftName" to record.aircraftName.ifBlank { "Aircraft" }.take(80),
-                    "seat" to record.seat.ifBlank { "12A" }.take(6),
-                    "blockDurationMin" to record.blockDurationMin.coerceIn(1, 3000),
-                    "actualWallSec" to record.actualWallSec.coerceIn(0, 200000),
-                    "distanceKm" to record.distanceKm.coerceIn(0, 45000),
-                    "distanceNm" to record.distanceNm.coerceIn(0, 25000),
-                    "speedMode" to record.speedMode.ifBlank { "1:1" }.take(24),
-                    "focusGoal" to record.focusGoal.take(200).ifBlank { null },
-                    "tagId" to record.tagId.ifBlank { "focus" }.take(40),
-                    "tagLabel" to record.tagLabel.ifBlank { "專注" }.take(30),
-                    "tagColor" to record.tagColor.ifBlank { "#0A84FF" }.take(16),
-                    "tagIcon" to record.tagIcon.ifBlank { "✦" }.take(12),
-                    "focusScore" to record.focusScore?.coerceIn(0, 100),
-                    "status" to if (record.status == "diverted") "diverted" else "arrived",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                docRef.set(rawMap).await()
+                docRef.set(buildFlightCreateMap(uid, record)).await()
             } else {
                 val updates = mutableMapOf<String, Any>(
                     "tagId" to record.tagId.ifBlank { "focus" }.take(40),
@@ -514,7 +749,7 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
-    suspend fun deleteFlightLog(uid: String, flightId: String): Result<Unit> {
+    open suspend fun deleteFlightLog(uid: String, flightId: String): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
         val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val safeDocId = sanitizeFlightId(flightId)
@@ -530,34 +765,87 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
-    suspend fun syncBidirectional(
+    open suspend fun deleteFlightLogsBatch(uid: String, flightIds: Collection<String>): Result<Unit> {
+        if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val firestore = db ?: return Result.failure(IllegalStateException("Offline build"))
+        val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
+        val safeIds = flightIds.map { sanitizeFlightId(it) }.distinct()
+        if (safeIds.isEmpty()) return Result.success(Unit)
+        val path = "users/$uid/flights"
+        return try {
+            for (chunk in CloudSyncPlanner.chunkBatchOperations(safeIds, MAX_FIRESTORE_BATCH_OPS)) {
+                val batch = firestore.batch()
+                for (docId in chunk) {
+                    batch.delete(col.document(docId))
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { handleFirestoreError(e, OperationType.DELETE, path) }
+            Result.failure(e)
+        }
+    }
+
+    private sealed interface FlightBatchOp {
+        data class SetFlight(val docId: String, val data: Map<String, Any>) : FlightBatchOp
+        data class DeleteFlight(val docId: String) : FlightBatchOp
+    }
+
+    open suspend fun syncBidirectional(
         uid: String,
         localAccount: PilotAccount,
         localFlights: List<FlightLogRecord>
     ): Result<Pair<PilotAccount, List<FlightLogRecord>>> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
+        val firestore = db ?: return Result.failure(IllegalStateException("Offline build"))
         val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))
         val flightsPath = "users/$uid/flights"
         return try {
-            // 1. Fetch cloud flights & merge with local
+            // 1. Fetch cloud flights, apply deletion tombstones, and compute batch diff
             val snap = col.get().await()
             val cloudFlights = snap.documents.mapNotNull { doc ->
                 doc.toObject(FirestoreFlightLog::class.java, ServerTimestampBehavior.ESTIMATE)?.toRecord()
             }
-            val cloudIds = cloudFlights.map { it.id }.toSet()
-            val (mergedFlights, _) = BackupManager.mergeDedupe(localFlights, cloudFlights)
+            val tombstones = tombstoneStore.load()
+            val plan = CloudSyncPlanner.planFlightSync(
+                localFlights = localFlights,
+                cloudFlights = cloudFlights,
+                tombstones = tombstones
+            )
 
-            // Push any local-only records up to cloud
-            for (localRec in localFlights) {
-                if (sanitizeFlightId(localRec.id) !in cloudIds) {
-                    upsertFlightLog(uid, localRec)
+            // Execute uploads and tombstone deletions via WriteBatch chunked safely at <= 500 ops
+            val batchOps = buildList<FlightBatchOp> {
+                for (localRec in plan.toUpload) {
+                    val safeDocId = sanitizeFlightId(localRec.id)
+                    add(FlightBatchOp.SetFlight(safeDocId, buildFlightCreateMap(uid, localRec)))
                 }
+                for (deleteId in plan.toDeleteFromCloudIds) {
+                    add(FlightBatchOp.DeleteFlight(deleteId))
+                }
+            }
+            for (chunk in CloudSyncPlanner.chunkBatchOperations(batchOps, MAX_FIRESTORE_BATCH_OPS)) {
+                val batch = firestore.batch()
+                for (op in chunk) {
+                    when (op) {
+                        is FlightBatchOp.SetFlight -> batch.set(col.document(op.docId), op.data)
+                        is FlightBatchOp.DeleteFlight -> batch.delete(col.document(op.docId))
+                    }
+                }
+                batch.commit().await()
             }
 
             // 2. Sync account (keep cloud account if local hasn't been locked yet, else upload local)
+            // Always preserve local-only themeId and appearanceMode.
             val cloudAcc = fetchUserAccount(uid).getOrNull()
             val resolvedAccount = if (cloudAcc != null && !localAccount.locationLocked && localFlights.isEmpty()) {
-                cloudAcc.copy(userId = uid)
+                cloudAcc.copy(
+                    userId = uid,
+                    themeId = localAccount.themeId,
+                    appearanceMode = localAccount.appearanceMode
+                )
             } else {
                 val mergedTags = (localAccount.tags + (cloudAcc?.tags ?: emptyList())).distinctBy { it.id }.take(30)
                 val combined = localAccount.copy(userId = uid, tags = mergedTags)
@@ -565,7 +853,7 @@ class CloudSyncRepository(context: Context) {
                 combined
             }
 
-            Result.success(resolvedAccount to mergedFlights)
+            Result.success(resolvedAccount to plan.mergedFlights)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -574,6 +862,5 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
-    private fun sanitizeFlightId(raw: String): String =
-        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { "fl_${System.currentTimeMillis()}" }
+    private fun sanitizeFlightId(raw: String): String = sanitizeCloudFlightId(raw)
 }
