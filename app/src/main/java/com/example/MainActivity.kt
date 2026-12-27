@@ -46,11 +46,15 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -247,8 +251,135 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                 )
                         )
                     } else {
-                        // Edge-to-edge full-screen content layer (flows smoothly behind floating dock!)
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        val density = LocalDensity.current
+                        val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                        var topBarHeightPx by remember { mutableFloatStateOf(0f) }
+                        var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+                        val latestShowLaunchSplash by rememberUpdatedState(showLaunchSplash)
+                        val topBarHeightDp = remember(topBarHeightPx, statusBarTopDp, density) {
+                            if (topBarHeightPx > 0f) with(density) { topBarHeightPx.toDp() }
+                            else statusBarTopDp + 52.dp
+                        }
+                        val topBarInteractive by remember {
+                            derivedStateOf { isTopBarInteractive(topBarOffsetPx, topBarHeightPx) }
+                        }
+
+                        LaunchedEffect(ui.activeTab, ui.isFlying, ui.exploreSubView) {
+                            topBarOffsetPx = 0f
+                        }
+
+                        val topBarNestedScrollConnection = remember {
+                            object : NestedScrollConnection {
+                                override fun onPostScroll(
+                                    consumed: Offset,
+                                    available: Offset,
+                                    source: NestedScrollSource
+                                ): Offset {
+                                    if (!latestShowLaunchSplash && consumed.y != 0f && topBarHeightPx > 0f) {
+                                        topBarOffsetPx = computeNextTopBarOffsetPx(
+                                            currentOffsetPx = topBarOffsetPx,
+                                            consumedDeltaY = consumed.y,
+                                            topBarHeightPx = topBarHeightPx
+                                        )
+                                    }
+                                    return Offset.Zero
+                                }
+                            }
+                        }
+
+                        // Edge-to-edge full-screen content layer (flows smoothly behind collapsible top bar & floating dock!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(topBarNestedScrollConnection)
+                        ) {
+                            CompositionLocalProvider(LocalFocusTopBarHeight provides topBarHeightDp) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (showLaunchSplash) {
+                                                Modifier.graphicsLayer {
+                                                    val p = launchExitProgress.value
+                                                    alpha = mainContentExitAlpha(p, isReducedMotion)
+                                                    translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    if (ui.isLoadingDb) {
+                                        // Native Seat31FLaunchOverlay covers initial chart loading seamlessly.
+                                        Spacer(modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        val constrainedModifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 720.dp)
+
+                                        if (ui.isFlying) {
+                                            CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                        } else {
+                                            AnimatedContent(
+                                                targetState = ui.activeTab,
+                                                transitionSpec = {
+                                                    fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                                },
+                                                label = "mainTabTransition"
+                                            ) { tab ->
+                                                when (tab) {
+                                                    MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                                    MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                                    MainTab.EXPLORE -> ExploreHubScreen(
+                                                        ui = ui,
+                                                        vm = vm,
+                                                        onExportJsonClick = {
+                                                            val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
+                                                            exportLauncher.launch("seat31f-backup-$stamp.json")
+                                                        },
+                                                        onImportMergeClick = {
+                                                            pendingImportReplace = false
+                                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                        },
+                                                        onImportReplaceClick = {
+                                                            pendingImportReplace = true
+                                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                        },
+                                                        onOpenAboutClick = { showAboutModal = true },
+                                                        modifier = constrainedModifier
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Subtle top status-bar dissolve scrim as FocusTopBar collapses, keeping status icons legible
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(statusBarTopDp + 16.dp)
+                                    .graphicsLayer {
+                                        alpha = if (topBarHeightPx > 0f) {
+                                            (-topBarOffsetPx / topBarHeightPx).coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                    }
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                palette.bgTop.copy(alpha = if (palette.isDark) 0.72f else 0.76f),
+                                                palette.bgTop.copy(alpha = if (palette.isDark) 0.36f else 0.40f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                            )
+
                             FocusTopBar(
                                 ui = ui,
                                 onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) },
@@ -263,70 +394,24 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                 },
                                 chromeAlphaProvider = {
                                     if (showLaunchSplash) mainContentExitAlpha(launchExitProgress.value, isReducedMotion) else 1f
-                                }
-                            )
-
-                            Box(
+                                },
+                                brandTapEnabled = topBarInteractive,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (showLaunchSplash) {
-                                            Modifier.graphicsLayer {
-                                                val p = launchExitProgress.value
-                                                alpha = mainContentExitAlpha(p, isReducedMotion)
-                                                translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
-                                            }
-                                        } else {
-                                            Modifier
-                                        }
-                                    ),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                if (ui.isLoadingDb) {
-                                    // Native Seat31FLaunchOverlay covers initial chart loading seamlessly.
-                                    Spacer(modifier = Modifier.fillMaxSize())
-                                } else {
-                                    val constrainedModifier = Modifier
-                                        .fillMaxSize()
-                                        .widthIn(max = 720.dp)
-
-                                    if (ui.isFlying) {
-                                        CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                    } else {
-                                        AnimatedContent(
-                                            targetState = ui.activeTab,
-                                            transitionSpec = {
-                                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                                            },
-                                            label = "mainTabTransition"
-                                        ) { tab ->
-                                            when (tab) {
-                                                MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                                MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                                MainTab.EXPLORE -> ExploreHubScreen(
-                                                    ui = ui,
-                                                    vm = vm,
-                                                    onExportJsonClick = {
-                                                        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
-                                                        exportLauncher.launch("seat31f-backup-$stamp.json")
-                                                    },
-                                                    onImportMergeClick = {
-                                                        pendingImportReplace = false
-                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                    },
-                                                    onImportReplaceClick = {
-                                                        pendingImportReplace = true
-                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                    },
-                                                    onOpenAboutClick = { showAboutModal = true },
-                                                    modifier = constrainedModifier
-                                                )
+                                    .align(Alignment.TopCenter)
+                                    .onSizeChanged { size ->
+                                        if (size.height > 0) {
+                                            val newHeight = size.height.toFloat()
+                                            topBarHeightPx = newHeight
+                                            if (topBarOffsetPx < -newHeight) {
+                                                topBarOffsetPx = -newHeight
                                             }
                                         }
                                     }
-                                }
-                            }
+                                    .graphicsLayer {
+                                        translationY = topBarOffsetPx
+                                        alpha = computeTopBarCollapseAlpha(topBarOffsetPx, topBarHeightPx)
+                                    }
+                            )
                         }
 
                         // Soft bottom dissolve scrim + Single-Row iOS 26 Liquid Glass Floating Dock
@@ -504,7 +589,9 @@ private fun FocusTopBar(
     onBrandTap: () -> Unit,
     onBrandLogoPositioned: (Rect) -> Unit = {},
     brandLogoAlphaProvider: () -> Float = { 1f },
-    chromeAlphaProvider: () -> Float = { 1f }
+    chromeAlphaProvider: () -> Float = { 1f },
+    brandTapEnabled: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
     var utcClock by remember { mutableStateOf(formatUtcNow()) }
@@ -516,7 +603,7 @@ private fun FocusTopBar(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
             .padding(horizontal = 18.dp, vertical = 10.dp),
@@ -528,6 +615,7 @@ private fun FocusTopBar(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(
+                    enabled = brandTapEnabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onBrandTap
@@ -781,3 +869,29 @@ internal fun IosLiquidFloatingTabBar(
 
 private fun formatUtcNow(): String =
     DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
+
+internal fun computeNextTopBarOffsetPx(
+    currentOffsetPx: Float,
+    consumedDeltaY: Float,
+    topBarHeightPx: Float
+): Float {
+    if (topBarHeightPx <= 0f) return 0f
+    return (currentOffsetPx + consumedDeltaY).coerceIn(-topBarHeightPx, 0f)
+}
+
+internal fun computeTopBarCollapseAlpha(
+    offsetPx: Float,
+    topBarHeightPx: Float
+): Float {
+    if (topBarHeightPx <= 0f) return 1f
+    val collapseFraction = (-offsetPx / topBarHeightPx).coerceIn(0f, 1f)
+    return (1f - collapseFraction * 1.15f).coerceIn(0f, 1f)
+}
+
+internal fun isTopBarInteractive(
+    offsetPx: Float,
+    topBarHeightPx: Float
+): Boolean {
+    if (topBarHeightPx <= 0f) return true
+    return offsetPx > -topBarHeightPx * 0.85f
+}

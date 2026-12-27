@@ -84,7 +84,7 @@ fun CockpitScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 28.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Live Radar Map Hero + Auto-Follow + Diversion Vector

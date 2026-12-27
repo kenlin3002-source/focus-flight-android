@@ -6,7 +6,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
+
+/** Height of the collapsible top bar overlay so scrollable screens start cleanly beneath it at scroll=0. */
+val LocalFocusTopBarHeight = compositionLocalOf { 0.dp }
 
 @Composable
 fun FocusFlightTheme(

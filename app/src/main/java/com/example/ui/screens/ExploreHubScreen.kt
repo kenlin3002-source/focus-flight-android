@@ -129,7 +129,7 @@ private fun ExploreBentoHub(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 104.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(Strings.t(lang, "explore.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
@@ -413,7 +413,7 @@ private fun ExploreGlobeSubView(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 92.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SubViewHeader(
@@ -479,7 +479,7 @@ private fun ExploreAirportsSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 104.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SubViewHeader(
@@ -598,7 +598,7 @@ private fun ExploreWalletSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 104.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SubViewHeader(
@@ -769,7 +769,7 @@ private fun ExploreTagsSubView(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 104.dp),
+            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SubViewHeader(
