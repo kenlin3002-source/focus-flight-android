@@ -1,6 +1,6 @@
 # Seat 31F (Focus Flight Android) — 專案架構與規格書（`PROJECT.md`）
 
-> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
+> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，執飛模式與機隊視覺定案見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
 
 ---
 
@@ -32,6 +32,7 @@ focus-flight-android/
 ├── GEMINI.md                        # AI 協作鐵律與 Issue → Branch → PR 流程
 ├── docs/
 │   ├── BRAND_IDENTITY_V1.md         # Seat 31F 品牌三要素、Option C Logo 與啟動動畫規格
+│   ├── UI_MODES_AND_FLEET_SPEC.md   # #18/#19/#20 執飛模式融合（Card 2 下拉）、零大改登機證與機隊側視圖規格
 │   └── assets/app_logo_v1.svg       # Option C 極簡舷窗向量原檔
 ├── .github/workflows/ci.yml         # Android CI（assembleDebug + testDebugUnitTest）
 ├── firebase.json / firestore.rules  # Firebase / Firestore 安全規則與設定
@@ -69,9 +70,9 @@ focus-flight-android/
 ## 3. 離線航空資料集與視覺資源
 
 - **資料庫（`app/src/main/assets/data/`）**：
-  - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（28 機型）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
+  - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（55 機型：商業民航 36 ＋ 私人包機 9 ＋ 軍機 10）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
 - **圖資與字型**：
-  - `assets/aircraft/`（17 張去背機型側視圖 PNG）、`assets/logos/`（15 個透明航空 Logo PNG）。
+  - `assets/aircraft/`（既有 17 張去背側視圖 PNG，引擎已支援 `.webp` 優先零改碼熱替換；後續擴充採分類子目錄 `commercial/`、`private/`、`military/fighter/`、`military/transport/` 並統一輸出 `820 × 240` 透明 WebP `q=90`，詳見 `docs/UI_MODES_AND_FLEET_SPEC.md`）、`assets/logos/`（15 個透明航空 Logo PNG）。
   - `res/font/`：`Barlow`（Regular / SemiBold，品牌標準字）與 `Inter` / `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
   - `res/drawable/` & `res/mipmap-*/`：Seat 31F Option C 極簡舷窗向量圖示（`ic_seat31f_mark.xml`、純向量 Adaptive Foreground / Monochrome + 全密度 Mipmap + Android 12+ `#0D0F14` 系統 Splash）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
 
@@ -116,8 +117,17 @@ focus-flight-android/
 - [x] **核心引擎邊界健檢、31 個測試與 CI 自動化**（PR #3 / `fa6a5c6`）：`AviationEngine` / `AnalyticsEngine` / `AviationModels` 加固與 CI 自動跑單元測試。
 - [x] **Seat 31F 品牌升級與 Mode 2 × Exit A 原生啟動體驗**（Issues #5 / #6 / #7）：全面替換為 `SEAT | 31F` Barlow 標準字、預設座位 `31F`、Option C 極簡舷窗純向量 Icon（Adaptive + Monochrome + 全密度 Mipmap）、Android 12+ `#0D0F14` 無邊界系統 Splash，以及純 GPU `graphicsLayer` 60fps「原位巡航微動 → 慢機 F 點呼吸 → 縮小飛入頂部欄歸位」轉場（含無障礙降級）。
 - [x] **4 套 Seat 31F 高級深淺主題重構**（Issue #12）：全面替換為 `31F Noir（預設 · Logo）`、`Horizon`、`Titanium`、`Blue Hour` 四套高對比深淺雙模式色票，修復淺色模式黑塊與滑桿過渡色、保留柔和漸層圓形票卡按鈕並完整相容舊版主題 ID 遷移。
+- [x] **啟動分層平行載入與串流 JSON 解析**（Issue #9 / PR #16）：大幅縮短冷啟動離線航圖載入時間。
+- [x] **3 步驟首次登機導入流程**（Issue #15 / PR #21）：護照主基地選擇（優先呈現有真實定期航線樞紐）、主題預覽、品牌蜜桃色鎖定與 Debug 重置預覽工具。
+- [x] **商業民航航路與物理模型加固**（Issue #17 / PR #22）：2 小時區間權重優化、0 定期航線主基地解耦與鄰近樞紐提示、全庫通用中文城市名防呆、機型航程／跑道物理驗證。
+- [x] **55 架三大機隊資料模型與 WebP 熱替換**（Issue #18 / PR #23）：擴充民航補完、私人商務／短場包機與軍用戰機／運輸機性能規格（`operationRole`、`minRunwaySize`、`serviceCeilingFt`、`ferryRangeKm`、`airRefuelCapable`）與 `.webp` 優先載入鏈。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
+- [ ] **執飛模式分軌（民航 × 私人包機）、Card 2 低調切換與全機場真實航路（Issue #19 · Phase 2）**：依 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md) 於 Card 2 右上低調下拉切換；私人包機採純目的地導向（依時間滑桿以真實物理推薦全球可達目的地，或手動輸入任意機場＋自動 Tech Stop，不設原場繞圈），並支援本地機隊分類目錄掃描與 `isOperationModeUnlocked` 預留接口。
+- [ ] **登機證統一視覺長度與落地中停雙軌休息機制（Issue #24 · Phase 2.5，跨三模式通用）**：`BoardingPassSheet` 固定統一視覺長度（上方固定高度行程條顯示 Layover / Tech Stop）；飛行中維持僅可 `Divert`；落地轉機／加油支援「留機續專注（計入專注）」與「下機休息（不計專注、加油完畢提醒上機、不上機則閒置待命／可換機）」並支援 `FlightTimerService` 背景還原。
+- [ ] **高山／特種航路與軍機任務模式（Issue #20 · Phase 3）**：軍機以真實物理目的地導向為主（時間滑桿依機型速度推薦真實目的地並穿插環台／CAP 等真實任務選項，亦支援任意機場輸入）；Card 2 省略班表與選位；高山走廊繞飛與升限門檻校驗。
+- [ ] **新機隊 WebP 側視圖分類目錄化與分批補圖（延續 #18）**：於 `assets/aircraft/` 建立 `commercial/`、`private/`、`military/fighter/`、`military/transport/` 分類儲存，統一交付 `820 × 240` 透明 WebP `q=90`（軍機零國徽）。
+- [ ] **未來成長與商業化機制預留（Pilot Rating 等級升級 × Seat 31F Pro 付費解鎖）**：後續另開獨立 Issue 設計「飛行時數晉升機長執照解鎖私人包機／軍機、或透過 Seat 31F Pro 付費立即全開（未解鎖仍可於機棚預覽真機，不破壞專注氛圍）」。現階段 `#19 / #20` 三模式預設全開放，僅預留輕量 `isOperationModeUnlocked(mode)` 判斷接口（預設 `true`）。
 - [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。
 - [ ] **核心邏輯微調候選**（PR #3 Review 備忘）：`AnalyticsEngine.filterByPeriod` 補齊 `zoneId` 參數、`buildVisitedAirports` 隔離壞時間戳對 `firstVisitMs` 的污染、`findItineraries` 2-stop 三段聯盟交集判斷。
 - [ ] **發佈準備**：正式 Release 簽章流程、R8/ProGuard 規則驗證、Play Store 上架素材與隱私權設定。
