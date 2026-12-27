@@ -30,6 +30,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.*
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
+import com.example.timer.FlightExecutionState
 import com.example.ui.ActiveFlightState
 import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
@@ -55,7 +56,17 @@ fun CockpitScreen(
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
 
-    val activeProgress = if (af.inTransit) af.transitProgress else tel.progress.toFloat().coerceIn(0f, 1f)
+    val isReadyIdle = af.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE
+    val isDeplanedRest = af.executionState == FlightExecutionState.GROUND_STOP_DEPLANED_REST
+    val isOnboardGroundStop = af.executionState == FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS
+    val isGroundStop = af.isInGroundStop
+    val stopIata = af.groundStopAirportIata.ifBlank { plan.dest.iata }
+
+    val activeProgress = when {
+        isReadyIdle -> 1f
+        isGroundStop -> af.transitProgress
+        else -> tel.progress.toFloat().coerceIn(0f, 1f)
+    }
     val animatedProgress by animateFloatAsState(
         targetValue = activeProgress,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -108,14 +119,20 @@ fun CockpitScreen(
                         .clip(CircleShape)
                         .background(
                             when {
-                                af.isHolding -> palette.semanticAmber
+                                af.isHolding || isDeplanedRest -> palette.semanticAmber
+                                isReadyIdle -> palette.accent
                                 af.isDiverting -> palette.semanticRed
                                 else -> palette.semanticGreen
                             }
                         )
                 )
                 Text(
-                    text = if (af.inTransit) FlightPhase.TRANSIT.label(lang) else tel.phase.label(lang),
+                    text = when {
+                        isReadyIdle -> Strings.t(lang, "groundStop.ready.badge")
+                        isDeplanedRest -> Strings.t(lang, "groundStop.rest.badge")
+                        isOnboardGroundStop -> Strings.t(lang, "groundStop.onboard.badge")
+                        else -> tel.phase.label(lang)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White
                 )
@@ -177,23 +194,47 @@ fun CockpitScreen(
             Spacer(Modifier.height(14.dp))
 
             val kicker = when {
+                isReadyIdle -> Strings.t(
+                    lang,
+                    if (af.groundStopIsTechStop) "groundStop.ready.titleTech" else "groundStop.ready.titleLayover",
+                    mapOf("iata" to stopIata)
+                )
+                isDeplanedRest -> Strings.t(
+                    lang,
+                    if (af.groundStopIsTechStop) "groundStop.rest.kickerTech" else "groundStop.rest.kickerLayover",
+                    mapOf("iata" to stopIata)
+                )
+                isOnboardGroundStop -> Strings.t(
+                    lang,
+                    if (af.groundStopIsTechStop) "groundStop.onboard.kickerTech" else "groundStop.onboard.kickerLayover",
+                    mapOf("iata" to stopIata)
+                )
                 af.isHolding -> Strings.t(lang, "inflight.holding")
-                af.inTransit -> {
-                    val nextFn = af.plans.getOrNull(af.currentLegIndex + 1)?.flightNumber ?: ""
-                    Strings.t(lang, "inflight.transitKicker", mapOf("iata" to plan.dest.iata, "fn" to nextFn))
-                }
                 else -> Strings.t(lang, "inflight.timerKicker")
             }
             Text(
                 text = kicker,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (af.isHolding) palette.semanticAmber else palette.textMuted,
+                color = when {
+                    af.isHolding || isDeplanedRest -> palette.semanticAmber
+                    isReadyIdle || isOnboardGroundStop -> palette.accent
+                    else -> palette.textMuted
+                },
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
             Text(
-                text = AviationEngine.formatHms(if (af.inTransit) af.transitRemainingSec else tel.remainingSec),
+                text = AviationEngine.formatHms(
+                    when {
+                        isReadyIdle -> 0
+                        isGroundStop -> af.groundStopRemainingSec
+                        else -> tel.remainingSec
+                    }
+                ),
                 style = MaterialTheme.typography.displayLarge.copy(fontSize = 48.sp),
-                color = if (af.isHolding) palette.semanticAmber else palette.textPrimary,
+                color = when {
+                    af.isHolding || isDeplanedRest -> palette.semanticAmber
+                    else -> palette.textPrimary
+                },
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(vertical = 4.dp)
@@ -370,47 +411,61 @@ fun CockpitScreen(
             }
         }
 
-        // 6. Pause & Emergency Diversion Capsule Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (af.isHolding) {
-                IosPrimaryButton(
-                    text = Strings.t(lang, "inflight.resume"),
-                    onClick = { vm.toggleHoldingPattern() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit_pause_button"),
-                    leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.accentOnFill, modifier = Modifier.size(18.dp)) }
-                )
-            } else {
-                IosSecondaryButton(
-                    text = Strings.t(lang, "inflight.pause"),
-                    onClick = { vm.toggleHoldingPattern() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit_pause_button"),
-                    leading = { Icon(Icons.Rounded.Pause, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
-                )
-            }
-            IosPrimaryButton(
-                text = Strings.t(lang, "inflight.divert"),
-                onClick = { vm.openDiversionSheet() },
-                containerColor = palette.semanticRed.copy(alpha = if (palette.isDark) 0.20f else 0.14f),
-                contentColor = palette.semanticRed,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("cockpit_divert_button"),
-                leading = {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = palette.semanticRed,
-                        modifier = Modifier.size(18.dp)
+        // 6. Contextual Action Controls:
+        //    - In-Flight (FLYING): 100% unchanged (Pause + Divert only, strict anti-distraction rule)
+        //    - Ground Stop (Layover / Tech Stop): restrained dual-track rest card
+        if (isGroundStop) {
+            GroundStopControlCard(
+                af = af,
+                stopIata = stopIata,
+                lang = lang,
+                onDeplaneAndRest = { vm.deplaneAndRest() },
+                onReturnOnboard = { vm.returnOnboardFromRest() },
+                onBoardNextLeg = { vm.boardNextLegFromIdle() },
+                onLeaveAndChangePlan = { vm.leaveGroundStopAndChangePlan() }
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (af.isHolding) {
+                    IosPrimaryButton(
+                        text = Strings.t(lang, "inflight.resume"),
+                        onClick = { vm.toggleHoldingPattern() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cockpit_pause_button"),
+                        leading = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.accentOnFill, modifier = Modifier.size(18.dp)) }
+                    )
+                } else {
+                    IosSecondaryButton(
+                        text = Strings.t(lang, "inflight.pause"),
+                        onClick = { vm.toggleHoldingPattern() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cockpit_pause_button"),
+                        leading = { Icon(Icons.Rounded.Pause, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp)) }
                     )
                 }
-            )
+                IosPrimaryButton(
+                    text = Strings.t(lang, "inflight.divert"),
+                    onClick = { vm.openDiversionSheet() },
+                    containerColor = palette.semanticRed.copy(alpha = if (palette.isDark) 0.20f else 0.14f),
+                    contentColor = palette.semanticRed,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cockpit_divert_button"),
+                    leading = {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = palette.semanticRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+            }
         }
 
         // 7. Flight Deck Log
@@ -466,6 +521,161 @@ fun CockpitScreen(
             onViewLogbook = { vm.confirmArrival(goToLogbook = true) },
             onNewFlight = { vm.confirmArrival(goToLogbook = false) }
         )
+    }
+}
+
+@Composable
+private fun GroundStopControlCard(
+    af: ActiveFlightState,
+    stopIata: String,
+    lang: AppLang,
+    onDeplaneAndRest: () -> Unit,
+    onReturnOnboard: () -> Unit,
+    onBoardNextLeg: () -> Unit,
+    onLeaveAndChangePlan: () -> Unit
+) {
+    val palette = LocalLiquidPalette.current
+    val nextPlan = af.nextLegPlan
+    val badgeColor = when (af.executionState) {
+        FlightExecutionState.GROUND_STOP_DEPLANED_REST -> palette.semanticAmber
+        FlightExecutionState.READY_FOR_BOARDING_IDLE -> palette.accent
+        else -> palette.semanticGreen
+    }
+    val badgeText = when (af.executionState) {
+        FlightExecutionState.GROUND_STOP_DEPLANED_REST -> Strings.t(lang, "groundStop.rest.badge")
+        FlightExecutionState.READY_FOR_BOARDING_IDLE -> Strings.t(lang, "groundStop.ready.badge")
+        else -> Strings.t(lang, "groundStop.onboard.badge")
+    }
+    val bodyText = when (af.executionState) {
+        FlightExecutionState.GROUND_STOP_DEPLANED_REST -> Strings.t(lang, "groundStop.rest.sub")
+        FlightExecutionState.READY_FOR_BOARDING_IDLE -> Strings.t(lang, "groundStop.ready.sub")
+        else -> Strings.t(lang, "groundStop.onboard.sub")
+    }
+
+    IosGlassCard(
+        elevated = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("cockpit_ground_stop_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IosBadgePill(text = badgeText, color = badgeColor, mono = true)
+                Text(
+                    text = if (af.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+                        stopIata
+                    } else {
+                        "$stopIata · ${AviationEngine.formatHms(af.groundStopRemainingSec)}"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = badgeColor
+                )
+            }
+
+            if (nextPlan != null) {
+                Text(
+                    text = Strings.t(
+                        lang,
+                        "groundStop.nextLegLabel",
+                        mapOf(
+                            "fn" to nextPlan.flightNumber,
+                            "from" to nextPlan.origin.iata,
+                            "to" to nextPlan.dest.iata
+                        )
+                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = bodyText,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary
+            )
+
+            when (af.executionState) {
+                FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS -> {
+                    IosSecondaryButton(
+                        text = Strings.t(lang, "groundStop.action.deplane"),
+                        onClick = onDeplaneAndRest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cockpit_deplane_rest_button"),
+                        leading = {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalCafe,
+                                contentDescription = null,
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
+
+                FlightExecutionState.GROUND_STOP_DEPLANED_REST -> {
+                    IosPrimaryButton(
+                        text = Strings.t(lang, "groundStop.action.returnOnboard"),
+                        onClick = onReturnOnboard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cockpit_return_onboard_button"),
+                        leading = {
+                            Icon(
+                                imageVector = Icons.Rounded.AirlineSeatReclineNormal,
+                                contentDescription = null,
+                                tint = palette.accentOnFill,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
+
+                FlightExecutionState.READY_FOR_BOARDING_IDLE -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IosSecondaryButton(
+                            text = Strings.t(lang, "groundStop.action.leave"),
+                            onClick = onLeaveAndChangePlan,
+                            modifier = Modifier
+                                .weight(0.46f)
+                                .testTag("cockpit_leave_ground_stop_button")
+                        )
+                        IosPrimaryButton(
+                            text = Strings.t(lang, "groundStop.action.boardNext"),
+                            onClick = onBoardNextLeg,
+                            modifier = Modifier
+                                .weight(0.54f)
+                                .testTag("cockpit_board_next_leg_button"),
+                            leading = {
+                                Icon(
+                                    imageVector = Icons.Rounded.FlightTakeoff,
+                                    contentDescription = null,
+                                    tint = palette.accentOnFill,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+
+                FlightExecutionState.FLYING -> Unit
+            }
+        }
     }
 }
 

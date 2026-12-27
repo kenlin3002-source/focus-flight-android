@@ -12,6 +12,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.data.FlightLogRecord
 import com.example.data.FlightPhase
+import com.example.data.FlightPlan
 import com.example.data.FocusFlightDatabase
 import com.example.data.ProfilePreferencesStore
 import com.example.data.toEntity
@@ -43,6 +44,13 @@ interface FlightTimerServiceController {
     fun stop()
     fun postArrivalNotificationIfBackgrounded(record: FlightLogRecord, lang: AppLang)
     fun cancelArrivalNotification()
+    fun postBoardingReadyNotificationIfBackgrounded(
+        nextPlan: FlightPlan,
+        stopIata: String,
+        isTechStop: Boolean,
+        lang: AppLang
+    ) {}
+    fun cancelBoardingReadyNotification() {}
 }
 
 class AndroidFlightTimerServiceController(private val context: Context) : FlightTimerServiceController {
@@ -64,6 +72,9 @@ class AndroidFlightTimerServiceController(private val context: Context) : Flight
             putExtra(FlightTimerService.EXTRA_TOTAL_LEGS, summary.totalLegs)
             putExtra(FlightTimerService.EXTRA_SEAT, summary.seat)
             putExtra(FlightTimerService.EXTRA_LANG_CODE, summary.lang.code)
+            putExtra(FlightTimerService.EXTRA_EXECUTION_STATE, summary.executionState.name)
+            putExtra(FlightTimerService.EXTRA_GROUND_STOP_IATA, summary.groundStopAirportIata)
+            putExtra(FlightTimerService.EXTRA_GROUND_STOP_IS_TECH_STOP, summary.groundStopIsTechStop)
         }
         // Defensively catch ForegroundServiceStartNotAllowedException / OEM SecurityException
         // so foreground flight execution never crashes even if background FGS start is restricted.
@@ -86,6 +97,21 @@ class AndroidFlightTimerServiceController(private val context: Context) : Flight
 
     override fun cancelArrivalNotification() {
         FlightTimerNotification.cancelArrivalNotification(appContext)
+    }
+
+    override fun postBoardingReadyNotificationIfBackgrounded(
+        nextPlan: FlightPlan,
+        stopIata: String,
+        isTechStop: Boolean,
+        lang: AppLang
+    ) {
+        if (!FlightTimerCoordinator.isAppInForeground.get()) {
+            FlightTimerNotification.postBoardingReadyNotification(appContext, nextPlan, stopIata, isTechStop, lang)
+        }
+    }
+
+    override fun cancelBoardingReadyNotification() {
+        FlightTimerNotification.cancelBoardingReadyNotification(appContext)
     }
 }
 
@@ -187,11 +213,11 @@ class FlightTimerService : Service() {
                 snapshotStore.snapshotFlow.collect { snapshot ->
                     latestSnapshot = snapshot
                     hasReceivedInitialSnapshot = true
-                    if (snapshot != null && snapshot.arrivalRecordPending == null) {
+                    if (snapshot != null && snapshot.arrivalRecordPending == null && snapshot.resolvedExecutionState != FlightExecutionState.READY_FOR_BOARDING_IDLE) {
                         hasSeenActiveSnapshot = true
                         emptyGraceTicksRemaining = 0
                         refreshNotificationTick(snapshot)
-                    } else if (hasSeenActiveSnapshot || !startedWithExplicitSummary || snapshot?.arrivalRecordPending != null) {
+                    } else if (hasSeenActiveSnapshot || !startedWithExplicitSummary || snapshot?.arrivalRecordPending != null || snapshot?.resolvedExecutionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
                         stopForegroundAndSelf()
                     }
                 }
@@ -204,7 +230,7 @@ class FlightTimerService : Service() {
                     delay(1_000L)
                     if (!hasReceivedInitialSnapshot) continue
                     val snap = latestSnapshot
-                    if (snap == null || snap.arrivalRecordPending != null) {
+                    if (snap == null || snap.arrivalRecordPending != null || snap.resolvedExecutionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
                         if (snap == null && !hasSeenActiveSnapshot && emptyGraceTicksRemaining > 0) {
                             emptyGraceTicksRemaining -= 1
                             continue
@@ -229,14 +255,20 @@ class FlightTimerService : Service() {
             return
         }
 
-        if (projected.completedIntermediateLegs.isNotEmpty() || projected.finalLegArrived) {
+        if (projected.completedIntermediateLegs.isNotEmpty() || projected.finalLegArrived || projected.groundStopReadyTriggered) {
             handleBackgroundProgressionIfNeeded()
+            return
+        }
+
+        if (projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+            stopForegroundAndSelf()
             return
         }
 
         val summary = FlightNotificationSummary.from(snapshot, projected)
         val sig = "${summary.flightNumber}|${summary.originIata}|${summary.destIata}|${summary.phase.code}|" +
-            "${summary.remainingSec}|${summary.isHolding}|${summary.isDiverting}|${summary.inTransit}|${summary.legIndex}"
+            "${summary.remainingSec}|${summary.isHolding}|${summary.isDiverting}|${summary.inTransit}|${summary.legIndex}|" +
+            "${summary.executionState.name}|${summary.groundStopAirportIata}|${summary.groundStopIsTechStop}"
 
         if (sig != lastNotificationSignature) {
             lastNotificationSignature = sig
@@ -260,6 +292,7 @@ class FlightTimerService : Service() {
         }
 
         var arrivedRecordToNotify: Pair<FlightLogRecord, AppLang>? = null
+        var boardingReadyToNotify: Triple<FlightPlan, Pair<String, Boolean>, AppLang>? = null
         var shouldStop = false
 
         FlightTimerCoordinator.completionMutex.withLock {
@@ -276,7 +309,11 @@ class FlightTimerService : Service() {
                 shouldStop = true
                 return@withLock
             }
-            if (projected.completedIntermediateLegs.isEmpty() && !projected.finalLegArrived) {
+            if (projected.completedIntermediateLegs.isEmpty() &&
+                !projected.finalLegArrived &&
+                !projected.groundStopReadyTriggered &&
+                projected.executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE
+            ) {
                 return@withLock
             }
 
@@ -324,8 +361,25 @@ class FlightTimerService : Service() {
                 snapshotStore.saveSnapshot(completedSnapshot)
                 arrivedRecordToNotify = finalRec to lang
                 shouldStop = true
+            } else if (projected.executionState == FlightExecutionState.READY_FOR_BOARDING_IDLE) {
+                val shouldPost = !freshSnapshot.boardingNotificationPosted
+                val idleSnapshot = FlightTimerEngine.reanchor(
+                    snapshot = freshSnapshot,
+                    projected = projected,
+                    clock = clock,
+                    isHolding = false,
+                    executionState = FlightExecutionState.READY_FOR_BOARDING_IDLE,
+                    boardingNotificationPosted = true
+                )
+                snapshotStore.saveSnapshot(idleSnapshot)
+                if (shouldPost) {
+                    val nextPlan = freshSnapshot.plans.getOrNull(projected.currentLegIndex + 1) ?: projected.activePlan
+                    val stopIata = projected.groundStopAirportIata.ifBlank { projected.activePlan.dest.iata }
+                    boardingReadyToNotify = Triple(nextPlan, stopIata to projected.groundStopIsTechStop, lang)
+                }
+                shouldStop = true
             } else {
-                // Intermediate leg transitioned into layover or next leg
+                // Intermediate leg transitioned into onboard ground stop or next leg
                 val updatedSnapshot = FlightTimerEngine.reanchor(
                     snapshot = freshSnapshot,
                     projected = projected,
@@ -338,6 +392,17 @@ class FlightTimerService : Service() {
         arrivedRecordToNotify?.let { (rec, lang) ->
             if (!FlightTimerCoordinator.isAppInForeground.get()) {
                 FlightTimerNotification.postArrivalNotification(applicationContext, rec, lang)
+            }
+        }
+        boardingReadyToNotify?.let { (nextPlan, stopInfo, lang) ->
+            if (!FlightTimerCoordinator.isAppInForeground.get()) {
+                FlightTimerNotification.postBoardingReadyNotification(
+                    applicationContext,
+                    nextPlan,
+                    stopInfo.first,
+                    stopInfo.second,
+                    lang
+                )
             }
         }
         if (shouldStop) {
@@ -358,6 +423,11 @@ class FlightTimerService : Service() {
         val dest = intent.getStringExtra(EXTRA_DEST_IATA) ?: return null
         val phaseCode = intent.getStringExtra(EXTRA_PHASE_CODE)
         val phase = FlightPhase.entries.firstOrNull { it.code == phaseCode } ?: FlightPhase.BOARDING
+        val inTransit = intent.getBooleanExtra(EXTRA_IN_TRANSIT, false)
+        val execStateName = intent.getStringExtra(EXTRA_EXECUTION_STATE)
+        val execState = execStateName?.let { name ->
+            FlightExecutionState.entries.firstOrNull { it.name == name }
+        } ?: if (inTransit) FlightExecutionState.GROUND_STOP_ONBOARD_FOCUS else FlightExecutionState.FLYING
         return FlightNotificationSummary(
             flightNumber = fn,
             originIata = orig,
@@ -367,11 +437,14 @@ class FlightTimerService : Service() {
             progressFraction = intent.getFloatExtra(EXTRA_PROGRESS, 0f),
             isHolding = intent.getBooleanExtra(EXTRA_IS_HOLDING, false),
             isDiverting = intent.getBooleanExtra(EXTRA_IS_DIVERTING, false),
-            inTransit = intent.getBooleanExtra(EXTRA_IN_TRANSIT, false),
+            inTransit = inTransit,
             legIndex = intent.getIntExtra(EXTRA_LEG_INDEX, 0),
             totalLegs = intent.getIntExtra(EXTRA_TOTAL_LEGS, 1),
             seat = intent.getStringExtra(EXTRA_SEAT) ?: "31F",
-            lang = AppLang.fromCode(intent.getStringExtra(EXTRA_LANG_CODE))
+            lang = AppLang.fromCode(intent.getStringExtra(EXTRA_LANG_CODE)),
+            executionState = execState,
+            groundStopAirportIata = intent.getStringExtra(EXTRA_GROUND_STOP_IATA) ?: "",
+            groundStopIsTechStop = intent.getBooleanExtra(EXTRA_GROUND_STOP_IS_TECH_STOP, false)
         )
     }
 
@@ -392,5 +465,8 @@ class FlightTimerService : Service() {
         const val EXTRA_TOTAL_LEGS = "extra_total_legs"
         const val EXTRA_SEAT = "extra_seat"
         const val EXTRA_LANG_CODE = "extra_lang_code"
+        const val EXTRA_EXECUTION_STATE = "extra_execution_state"
+        const val EXTRA_GROUND_STOP_IATA = "extra_ground_stop_iata"
+        const val EXTRA_GROUND_STOP_IS_TECH_STOP = "extra_ground_stop_is_tech_stop"
     }
 }
