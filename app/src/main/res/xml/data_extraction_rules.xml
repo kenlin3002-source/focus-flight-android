@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude ephemeral active flight timer snapshot from Auto Backup so restored devices
+             never resurrect stale in-flight sessions or mismatched boot/realtime anchors. -->
+        <exclude domain="file" path="datastore/focus_flight_active_timer_v1.preferences_pb" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude ephemeral active flight timer snapshot from Device-to-Device transfer. -->
+        <exclude domain="file" path="datastore/focus_flight_active_timer_v1.preferences_pb" />
+    </device-transfer>
+</data-extraction-rules>

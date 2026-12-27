@@ -3396,6 +3396,7 @@ class FocusFlightViewModel(
             activeFlightStore.clearSnapshot()
             serviceController.stop()
             serviceController.cancelArrivalNotification()
+            serviceController.cancelBoardingReadyNotification()
             localDb.flightLogDao().clearAll()
             val fresh = PilotAccount(language = _ui.value.account.language)
             profileStore.saveAccount(fresh)
@@ -3778,7 +3779,7 @@ class FocusFlightViewModel(
                         localDb = FocusFlightDatabase.getInstance(appCtx),
                         profileStore = ProfilePreferencesStore(appCtx),
                         cloudRepo = CloudSyncRepository(appCtx),
-                        audioEngine = CabinAudioEngine(),
+                        audioEngine = CabinAudioEngine(appCtx),
                         activeFlightStore = ActiveFlightSnapshotStore(appCtx),
                         serviceController = AndroidFlightTimerServiceController(appCtx),
                         flightClock = SystemFlightClock(appCtx)
