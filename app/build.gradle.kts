@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -9,6 +12,41 @@ plugins {
 val hasGoogleServices = file("google-services.json").exists()
 if (hasGoogleServices) {
     apply(plugin = "com.google.gms.google-services")
+}
+
+// Release upload keystore configuration (loaded from gitignored keystore.properties or RELEASE_* env vars).
+// Falls back safely to local debugConfig when absent so local/CI release verification works without committing secrets.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun releaseSigningProp(propKey: String, envKey: String): String? =
+    keystoreProperties.getProperty(propKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFilePath = releaseSigningProp("storeFile", "RELEASE_STORE_FILE")
+val releaseStorePassword = releaseSigningProp("storePassword", "RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = releaseSigningProp("keyAlias", "RELEASE_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningProp("keyPassword", "RELEASE_KEY_PASSWORD")
+
+val resolvedReleaseStoreFile: File? = releaseStoreFilePath?.let { path ->
+    val candidate = File(path)
+    if (candidate.isAbsolute) candidate else rootProject.file(path)
+}?.takeIf { it.isFile }
+
+val hasReleaseSigning = resolvedReleaseStoreFile != null &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+if (!hasReleaseSigning) {
+    logger.warn(
+        "Release signing config not found (keystore.properties or RELEASE_* env vars missing/incomplete); " +
+            "falling back to local debugConfig for release builds."
+    )
 }
 
 android {
@@ -37,6 +75,14 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = resolvedReleaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -47,8 +93,13 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debugConfig")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                file("${rootDir}/debug.keystore").exists() -> signingConfigs.getByName("debugConfig")
+                else -> null
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -112,6 +163,9 @@ dependencies {
 
     // Image loading for offline bundled PNG aircraft & airline logos
     implementation(libs.coil.compose)
+
+    // Baseline Profile installer for ART AOT cold-start & hot-path compilation
+    implementation(libs.androidx.profileinstaller)
 
     // Local JVM Unit & Robolectric CUJ Testing
     testImplementation(libs.junit)

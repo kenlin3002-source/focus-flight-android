@@ -13,6 +13,10 @@ build/
 app/build/
 *-debug.log
 
-# Local temporary web reference & local signing keystore (do not commit)
+# Local temporary web reference & local signing keystores / credentials (do not commit)
 _web_reference/
 debug.keystore
+keystore.properties
+*.jks
+*.keystore
+*.p12

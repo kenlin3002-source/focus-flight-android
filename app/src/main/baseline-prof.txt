@@ -1,0 +1,41 @@
+# ==============================================================================
+# Seat 31F (Focus Flight Android) — Starter Baseline Profile
+# ==============================================================================
+# Guides ART AOT compilation on install (via androidx.profileinstaller) for cold
+# start, navigation shell, offline data loading, and primary tab screens.
+
+# Cold start entry & top-level shell
+Lcom/example/MainActivity;
+Lcom/example/MainActivity*;
+HSPLcom/example/MainActivity*;->**(**)**
+Lcom/example/MainActivityKt*;
+HSPLcom/example/MainActivityKt*;->**(**)**
+
+# ViewModel & offline startup data pipeline
+Lcom/example/ui/FocusFlightViewModel*;
+HSPLcom/example/ui/FocusFlightViewModel*;->**(**)**
+Lcom/example/data/AviationRepository*;
+HSPLcom/example/data/AviationRepository*;->**(**)**
+Lcom/example/data/StreamingJsonReader*;
+HSPLcom/example/data/StreamingJsonReader*;->**(**)**
+Lcom/example/data/LocalPersistenceKt*;
+Lcom/example/data/FocusFlightDatabase*;
+HSPLcom/example/data/FocusFlightDatabase*;->**(**)**
+Lcom/example/data/ProfilePreferencesStore*;
+HSPLcom/example/data/ProfilePreferencesStore*;->**(**)**
+
+# Design system & brand splash/top-bar components
+Lcom/example/ui/theme/ThemeKt*;
+HSPLcom/example/ui/theme/ThemeKt*;->**(**)**
+Lcom/example/ui/theme/IosComponentsKt*;
+HSPLcom/example/ui/theme/IosComponentsKt*;->**(**)**
+Lcom/example/ui/components/Seat31FBrandKt*;
+HSPLcom/example/ui/components/Seat31FBrandKt*;->**(**)**
+
+# Primary screens (Dispatch, Logbook, Explore Hub)
+Lcom/example/ui/screens/DispatchScreenKt*;
+HSPLcom/example/ui/screens/DispatchScreenKt*;->**(**)**
+Lcom/example/ui/screens/LogbookScreenKt*;
+HSPLcom/example/ui/screens/LogbookScreenKt*;->**(**)**
+Lcom/example/ui/screens/ExploreHubScreenKt*;
+HSPLcom/example/ui/screens/ExploreHubScreenKt*;->**(**)**
