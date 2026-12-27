@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -111,26 +112,26 @@ fun RadarMapCanvas(
         }
     }
 
-    // Subtle live radar ping pulse when flying
-    val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
-    val pulseRadius by infiniteTransition.animateFloat(
-        initialValue = 8f,
-        targetValue = 22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseR"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.50f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseA"
-    )
+    // Precompute polygon bounding boxes once per polygon list
+    val landBounds = remember(worldPolygons) {
+        buildLandPolygonBounds(worldPolygons)
+    }
+
+    // Cache projected per-polygon landmass Paths keyed on viewport so flight telemetry ticks
+    // do zero polygon projection work.
+    val cachedLandPaths = remember(landBounds, centerLon, centerLat, zoom, canvasWidthPx, canvasHeightPx) {
+        if (canvasWidthPx <= 1f || canvasHeightPx <= 1f || landBounds.isEmpty()) {
+            emptyList()
+        } else {
+            buildVisibleLandPaths(
+                bounds = landBounds,
+                proj = RadarProjection(canvasWidthPx, canvasHeightPx, centerLon, centerLat, zoom)
+            )
+        }
+    }
+
+    // Subtle live radar ping pulse ONLY when flying (zero idle infinite animation when telemetry == null)
+    val (pulseRadius, pulseAlpha) = rememberRadarPulse(active = telemetry != null)
 
     Box(
         modifier = modifier
@@ -191,8 +192,12 @@ fun RadarMapCanvas(
             // 1. Subtle radar graticule
             drawGraticule(proj, palette.mapGrid, dp1)
 
-            // 2. Natural Earth coastlines (with -360, 0, +360 world wrap)
-            drawLandmasses(worldPolygons, proj, palette.mapLandFill, palette.mapLandStroke, dp1)
+            // 2. Natural Earth coastlines (pre-culled & viewport-cached per-polygon paths)
+            val landStrokeStyle = Stroke(width = dp1 * 0.7f)
+            for (landPath in cachedLandPaths) {
+                drawPath(landPath, color = palette.mapLandFill)
+                drawPath(landPath, color = palette.mapLandStroke, style = landStrokeStyle)
+            }
 
             // 3. Logbook network routes
             if (logbookRoutes.isNotEmpty()) {
@@ -555,34 +560,115 @@ private fun DrawScope.drawGraticule(proj: RadarProjection, gridColor: Color, dp1
     }
 }
 
-private fun DrawScope.drawLandmasses(
-    polys: List<List<Pair<Double, Double>>>,
-    proj: RadarProjection,
-    landFill: Color,
-    landStroke: Color,
-    dp1: Float
-) {
-    val path = Path()
-    val shifts = listOf(-360.0, 0.0, 360.0)
-    for (poly in polys) {
+@Composable
+private fun rememberRadarPulse(active: Boolean): Pair<Float, Float> {
+    if (!active) return 8f to 0f
+    val infiniteTransition = rememberInfiniteTransition(label = "radarPulse")
+    val pulseRadius by infiniteTransition.animateFloat(
+        initialValue = 8f,
+        targetValue = 22f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseR"
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.50f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseA"
+    )
+    return pulseRadius to pulseAlpha
+}
+
+internal data class LandPolygonBounds(
+    val poly: List<Pair<Double, Double>>,
+    val minLon: Double,
+    val maxLon: Double,
+    val minLat: Double,
+    val maxLat: Double
+)
+
+internal fun buildLandPolygonBounds(
+    worldPolygons: List<List<Pair<Double, Double>>>
+): List<LandPolygonBounds> {
+    if (worldPolygons.isEmpty()) return emptyList()
+    val out = ArrayList<LandPolygonBounds>(worldPolygons.size)
+    for (poly in worldPolygons) {
         if (poly.size < 3) continue
+        var minLon = Double.POSITIVE_INFINITY
+        var maxLon = Double.NEGATIVE_INFINITY
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        for ((lon, lat) in poly) {
+            if (lon < minLon) minLon = lon
+            if (lon > maxLon) maxLon = lon
+            if (lat < minLat) minLat = lat
+            if (lat > maxLat) maxLat = lat
+        }
+        out.add(LandPolygonBounds(poly, minLon, maxLon, minLat, maxLat))
+    }
+    return out
+}
+
+internal fun selectVisibleLandShifts(
+    bounds: LandPolygonBounds,
+    centerLon: Double,
+    centerLat: Double,
+    zoom: Float,
+    aspectRatio: Double
+): List<Double> {
+    val safeZoom = zoom.coerceAtLeast(1.0f).toDouble()
+    val halfLonSpan = 180.0 / safeZoom + 12.0
+    val visMinLon = centerLon - halfLonSpan
+    val visMaxLon = centerLon + halfLonSpan
+
+    val halfMercY = (aspectRatio * 180.0) / safeZoom + 12.0
+    val centerMy = mercYDeg(centerLat)
+    val visMinLat = invMercYDeg((centerMy - halfMercY).coerceAtLeast(-MAX_WORLD_MERC_Y)) - 4.0
+    val visMaxLat = invMercYDeg((centerMy + halfMercY).coerceAtMost(MAX_WORLD_MERC_Y)) + 4.0
+
+    if (bounds.maxLat < visMinLat || bounds.minLat > visMaxLat) return emptyList()
+
+    val shifts = ArrayList<Double>(2)
+    for (shift in doubleArrayOf(-360.0, 0.0, 360.0)) {
+        if (bounds.maxLon + shift >= visMinLon && bounds.minLon + shift <= visMaxLon) {
+            shifts.add(shift)
+        }
+    }
+    return shifts
+}
+
+private fun buildVisibleLandPaths(
+    bounds: List<LandPolygonBounds>,
+    proj: RadarProjection
+): List<Path> {
+    val aspectRatio = (proj.height / proj.width.coerceAtLeast(1f)).toDouble().coerceIn(0.35, 1.5)
+    val paths = ArrayList<Path>(bounds.size)
+    for (item in bounds) {
+        val shifts = selectVisibleLandShifts(item, proj.centerLon, proj.centerLat, proj.zoom, aspectRatio)
+        if (shifts.isEmpty()) continue
         for (shift in shifts) {
-            path.reset()
+            val path = Path().apply { fillType = PathFillType.NonZero }
             var anyVisible = false
-            poly.forEachIndexed { idx, (lon, lat) ->
+            item.poly.forEachIndexed { idx, (lon, lat) ->
                 val pt = proj.projectRaw(lat, lon + shift)
-                if (pt.x in -size.width..size.width * 2f && pt.y in -size.height..size.height * 2f) {
+                if (pt.x in -proj.width..proj.width * 2f && pt.y in -proj.height..proj.height * 2f) {
                     anyVisible = true
                 }
                 if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
             }
             if (anyVisible) {
                 path.close()
-                drawPath(path, color = landFill)
-                drawPath(path, color = landStroke, style = Stroke(width = dp1 * 0.7f))
+                paths.add(path)
             }
         }
     }
+    return paths
 }
 
 private fun DrawScope.drawCorridorPath(

@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,15 +44,28 @@ import com.example.ui.FocusFlightViewModel
 import com.example.ui.MainTab
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
+private data class LogbookHeavyAnalytics(
+    val periodBars: List<PeriodBarPoint> = emptyList(),
+    val todBuckets: List<TimeOfDayBucket> = emptyList(),
+    val categories: List<CategoryBreakdownItem> = emptyList(),
+    val scoreTiers: List<ScoreTierBucket> = emptyList(),
+    val scoreTrend: List<ScoreTrendPoint> = emptyList(),
+    val filteredRecords: List<FlightLogRecord> = emptyList(),
+    val ready: Boolean = false
+)
+
 @Composable
 fun LogbookScreen(
     ui: FocusFlightUiState,
     vm: FocusFlightViewModel,
+    isActiveTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val lang = ui.lang
@@ -61,44 +77,74 @@ fun LogbookScreen(
         AnalyticsEngine.filterByPeriod(ui.logbook, bounds)
     }
     val kpis = remember(periodRecords) { AnalyticsEngine.computeKpis(periodRecords) }
-    val periodBars = remember(periodRecords, bounds, lang) {
-        AnalyticsEngine.buildPeriodSeries(periodRecords, bounds, lang)
-    }
-    val todBuckets = remember(periodRecords, lang) {
-        AnalyticsEngine.buildTimeOfDayBuckets(periodRecords, lang)
-    }
-    val categories = remember(periodRecords, lang, ui.account.tags) {
-        AnalyticsEngine.buildCategoryBreakdown(periodRecords, lang, ui.account.tags)
-    }
-    val (scoreTiers, scoreTrend) = remember(periodRecords, lang) {
-        AnalyticsEngine.buildScoreAnalysis(periodRecords, lang)
+
+    // Defer heavy Canvas charts & aggregations off frame 1 without ever flashing empty state
+    var heavyReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        heavyReady = true
     }
 
-    val filteredRecords = remember(periodRecords, ui.logbookSearch) {
-        val q = ui.logbookSearch.trim().lowercase()
-        if (q.isEmpty()) periodRecords
-        else periodRecords.filter { r ->
-            r.originIata.lowercase().contains(q) ||
-                r.destIata.lowercase().contains(q) ||
-                r.originCity.lowercase().contains(q) ||
-                r.destCity.lowercase().contains(q) ||
-                r.flightNumber.lowercase().contains(q) ||
-                r.airlineName.lowercase().contains(q) ||
-                r.airlineZh.lowercase().contains(q) ||
-                r.aircraftName.lowercase().contains(q) ||
-                r.tagLabel.lowercase().contains(q) ||
-                r.focusGoal.lowercase().contains(q)
+    val heavyAnalytics by produceState(
+        initialValue = LogbookHeavyAnalytics(filteredRecords = periodRecords, ready = false),
+        key1 = heavyReady,
+        key2 = periodRecords,
+        key3 = Triple(bounds, lang, ui.logbookSearch to ui.account.tags)
+    ) {
+        if (!heavyReady) return@produceState
+        val computed = withContext(Dispatchers.Default) {
+            val bars = AnalyticsEngine.buildPeriodSeries(periodRecords, bounds, lang)
+            val tod = AnalyticsEngine.buildTimeOfDayBuckets(periodRecords, lang)
+            val cats = AnalyticsEngine.buildCategoryBreakdown(periodRecords, lang, ui.account.tags)
+            val (tiers, trend) = AnalyticsEngine.buildScoreAnalysis(periodRecords, lang)
+            val q = ui.logbookSearch.trim().lowercase()
+            val filtered = if (q.isEmpty()) periodRecords
+            else periodRecords.filter { r ->
+                r.originIata.lowercase().contains(q) ||
+                    r.destIata.lowercase().contains(q) ||
+                    r.originCity.lowercase().contains(q) ||
+                    r.destCity.lowercase().contains(q) ||
+                    r.flightNumber.lowercase().contains(q) ||
+                    r.airlineName.lowercase().contains(q) ||
+                    r.airlineZh.lowercase().contains(q) ||
+                    r.aircraftName.lowercase().contains(q) ||
+                    r.tagLabel.lowercase().contains(q) ||
+                    r.focusGoal.lowercase().contains(q)
+            }
+            LogbookHeavyAnalytics(
+                periodBars = bars,
+                todBuckets = tod,
+                categories = cats,
+                scoreTiers = tiers,
+                scoreTrend = trend,
+                filteredRecords = filtered,
+                ready = true
+            )
         }
+        value = computed
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    val periodBars = heavyAnalytics.periodBars
+    val todBuckets = heavyAnalytics.todBuckets
+    val categories = heavyAnalytics.categories
+    val scoreTiers = heavyAnalytics.scoreTiers
+    val scoreTrend = heavyAnalytics.scoreTrend
+    val filteredRecords = heavyAnalytics.filteredRecords
+    val showEmptyState = ui.logbook.isEmpty() || (heavyReady && heavyAnalytics.ready && periodRecords.isEmpty())
+    val listState = rememberLazyListState()
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "logbook_header") {
         // Header + Period Segmented Control
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -162,181 +208,183 @@ fun LogbookScreen(
                 }
             }
         }
+        }
 
-        // Provit-Style Hero Summary Glass Card
-        ProvitHeroSummaryCard(kpis = kpis, categories = categories, lang = lang)
+        item(key = "logbook_hero") {
+            ProvitHeroSummaryCard(kpis = kpis, categories = categories, lang = lang)
+        }
 
-        // 2-Column Compact Bento KPI Row (Airports/Countries + Airlines/Tracked Wall Time)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            IosGlassCard(
-                cornerRadius = 22.dp,
-                contentPadding = PaddingValues(15.dp),
-                modifier = Modifier.weight(1f)
+        item(key = "logbook_kpis") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(Strings.t(lang, "logbook.kpi.airports"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${kpis.uniqueAirports} / ${kpis.uniqueCountries}",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
-                    color = palette.textPrimary
-                )
-                Text(
-                    text = Strings.t(lang, "logbook.kpi.airlines", mapOf("count" to kpis.uniqueAirlines)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary
-                )
-            }
-            IosGlassCard(
-                cornerRadius = 22.dp,
-                contentPadding = PaddingValues(15.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(Strings.t(lang, "logbook.kpi.dist"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${kpis.distanceKm} km",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${kpis.distanceNm} nm",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                    color = palette.textSecondary
-                )
+                IosGlassCard(
+                    cornerRadius = 22.dp,
+                    contentPadding = PaddingValues(15.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(Strings.t(lang, "logbook.kpi.airports"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${kpis.uniqueAirports} / ${kpis.uniqueCountries}",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = Strings.t(lang, "logbook.kpi.airlines", mapOf("count" to kpis.uniqueAirlines)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                }
+                IosGlassCard(
+                    cornerRadius = 22.dp,
+                    contentPadding = PaddingValues(15.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(Strings.t(lang, "logbook.kpi.dist"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${kpis.distanceKm} km",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${kpis.distanceNm} nm",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = palette.textSecondary
+                    )
+                }
             }
         }
 
-        // Provit-Style Warm Gradient Focus Score Card
-        ProvitFocusScoreCard(
-            avgScore = kpis.avgFocusScore,
-            flightsCount = kpis.flights,
-            lang = lang
-        )
+        item(key = "logbook_score_card") {
+            ProvitFocusScoreCard(
+                avgScore = kpis.avgFocusScore,
+                flightsCount = kpis.flights,
+                lang = lang
+            )
+        }
 
-        if (periodRecords.isEmpty()) {
-            IosGlassCard(contentPadding = PaddingValues(22.dp)) {
-                Text(Strings.t(lang, "logbook.empty.title"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                Spacer(Modifier.height(4.dp))
-                Text(Strings.t(lang, "logbook.empty.sub"), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                Spacer(Modifier.height(14.dp))
-                IosPrimaryButton(
-                    text = Strings.t(lang, "logbook.empty.cta"),
-                    onClick = { vm.selectTab(MainTab.DISPATCH) },
-                    modifier = Modifier.fillMaxWidth()
-                )
+        if (showEmptyState) {
+            item(key = "logbook_empty") {
+                IosGlassCard(contentPadding = PaddingValues(22.dp)) {
+                    Text(Strings.t(lang, "logbook.empty.title"), style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(Strings.t(lang, "logbook.empty.sub"), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(14.dp))
+                    IosPrimaryButton(
+                        text = Strings.t(lang, "logbook.empty.cta"),
+                        onClick = { vm.selectTab(MainTab.DISPATCH) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
-        } else {
-            // Focus Rhythm + Time of Day
-            IosGlassCard {
-                Text(Strings.t(lang, "logbook.chart.rhythmTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Spacer(Modifier.height(10.dp))
-                PeriodBarChart(points = periodBars, emptyLabel = Strings.t(lang, "logbook.chart.noData"))
-                Spacer(Modifier.height(14.dp))
-                IosInsetDivider(0.dp)
-                Spacer(Modifier.height(12.dp))
-                Text(Strings.t(lang, "logbook.chart.tod"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                TimeOfDayBars(buckets = todBuckets)
-            }
-
-            // Category Breakdown Donut
-            IosGlassCard {
-                Text(Strings.t(lang, "logbook.chart.catTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Spacer(Modifier.height(12.dp))
-                CategoryDonutChart(
-                    items = categories,
-                    centerTitle = Strings.t(lang, "logbook.chart.totalFocus"),
-                    centerValue = AviationEngine.formatDurationCompact(kpis.totalMinutes),
-                    emptyLabel = Strings.t(lang, "logbook.chart.noData")
-                )
-            }
-
-            // Smooth Bezier Focus Score Trend & Tiers
-            IosGlassCard {
-                Text(Strings.t(lang, "logbook.chart.scoreTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Spacer(Modifier.height(12.dp))
-                FocusScoreTrendChart(
-                    tiers = scoreTiers,
-                    trend = scoreTrend,
-                    emptyLabel = Strings.t(lang, "logbook.kpi.scoreNone")
-                )
-            }
-
-            // Route Network Map
-            if (ui.db != null) {
+        } else if (heavyReady && heavyAnalytics.ready) {
+            item(key = "logbook_rhythm") {
                 IosGlassCard {
-                    Text(Strings.t(lang, "logbook.map.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text(Strings.t(lang, "logbook.chart.rhythmTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                     Spacer(Modifier.height(10.dp))
-                    RadarMapCanvas(
-                        worldPolygons = ui.db.worldPolygons,
-                        logbookRoutes = periodRecords,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(206.dp)
+                    PeriodBarChart(points = periodBars, emptyLabel = Strings.t(lang, "logbook.chart.noData"))
+                    Spacer(Modifier.height(14.dp))
+                    IosInsetDivider(0.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(Strings.t(lang, "logbook.chart.tod"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    TimeOfDayBars(buckets = todBuckets)
+                }
+            }
+
+            item(key = "logbook_categories") {
+                IosGlassCard {
+                    Text(Strings.t(lang, "logbook.chart.catTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Spacer(Modifier.height(12.dp))
+                    CategoryDonutChart(
+                        items = categories,
+                        centerTitle = Strings.t(lang, "logbook.chart.totalFocus"),
+                        centerValue = AviationEngine.formatDurationCompact(kpis.totalMinutes),
+                        emptyLabel = Strings.t(lang, "logbook.chart.noData")
                     )
                 }
             }
 
-            // Searchable Flight Records List
-            IosGlassCard {
-                Text(Strings.t(lang, "logbook.list.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = ui.logbookSearch,
-                    onValueChange = { vm.setLogbookSearch(it) },
-                    placeholder = { Text(Strings.t(lang, "logbook.list.search"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = palette.tonalFill,
-                        unfocusedContainerColor = palette.tonalFill,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                if (filteredRecords.isEmpty()) {
-                    Text(
-                        text = Strings.t(lang, "logbook.list.noMatch"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textMuted,
-                        modifier = Modifier.padding(vertical = 12.dp)
+            item(key = "logbook_score_trend") {
+                IosGlassCard {
+                    Text(Strings.t(lang, "logbook.chart.scoreTitle"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Spacer(Modifier.height(12.dp))
+                    FocusScoreTrendChart(
+                        tiers = scoreTiers,
+                        trend = scoreTrend,
+                        emptyLabel = Strings.t(lang, "logbook.kpi.scoreNone")
                     )
-                } else {
-                    filteredRecords.forEachIndexed { idx, rec ->
-                        FlightRecordRow(
-                            record = rec,
-                            db = ui.db,
-                            lang = lang,
-                            onClick = { vm.openTicketDetail(rec) }
+                }
+            }
+
+            if (ui.db != null) {
+                item(key = "logbook_map") {
+                    IosGlassCard {
+                        Text(Strings.t(lang, "logbook.map.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                        Spacer(Modifier.height(10.dp))
+                        RadarMapCanvas(
+                            worldPolygons = ui.db.worldPolygons,
+                            logbookRoutes = periodRecords,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(206.dp)
                         )
-                        if (idx < filteredRecords.lastIndex) IosInsetDivider(48.dp)
                     }
                 }
             }
-        }
-    }
 
-    val detail = ui.selectedTicketDetail
-    if (detail != null) {
-        TicketDetailSheet(
-            record = detail,
-            tags = ui.account.tags,
-            lang = lang,
-            db = ui.db,
-            onDismiss = { vm.dismissTicketDetail() },
-            onSave = { vm.updateFlightRecord(it) },
-            onDelete = { vm.deleteFlightRecord(detail.id) }
-        )
+            item(key = "logbook_search_header") {
+                IosGlassCard {
+                    Text(Strings.t(lang, "logbook.list.title"), style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = ui.logbookSearch,
+                        onValueChange = { vm.setLogbookSearch(it) },
+                        placeholder = { Text(Strings.t(lang, "logbook.list.search"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = palette.tonalFill,
+                            unfocusedContainerColor = palette.tonalFill,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (filteredRecords.isEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = Strings.t(lang, "logbook.list.noMatch"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+
+            itemsIndexed(filteredRecords, key = { _, rec -> rec.id }) { _, rec ->
+                IosGlassCard(
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    FlightRecordRow(
+                        record = rec,
+                        db = ui.db,
+                        lang = lang,
+                        onClick = { vm.openTicketDetail(rec) }
+                    )
+                }
+            }
+        }
     }
 }
 

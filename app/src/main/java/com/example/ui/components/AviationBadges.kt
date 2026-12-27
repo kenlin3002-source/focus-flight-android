@@ -21,7 +21,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.Aircraft
@@ -95,47 +96,49 @@ fun AirlineLogoBadge(
                 )
             }
             assetPngPath != null -> {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(assetPngPath)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "$airlineIata logo",
-                    contentScale = ContentScale.Fit,
-                    error = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding((size.value * 0.12f).dp)
-                )
+                var loadFailed by remember(assetPngPath) { mutableStateOf(false) }
+                if (loadFailed) {
+                    MonogramFallback(airlineIata, size, accent, palette.isDark)
+                } else {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(assetPngPath)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "$airlineIata logo",
+                        contentScale = ContentScale.Fit,
+                        onError = { loadFailed = true },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding((size.value * 0.12f).dp)
+                    )
+                }
             }
             else -> {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(AviationEngine.airlineLogoCdnUrl(airlineIata))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "$airlineIata logo",
-                    contentScale = ContentScale.Fit,
-                    loading = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
-                    error = { MonogramFallback(airlineIata, size, accent, palette.isDark) },
-                    success = { state ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(warmIvory)
-                                .padding((size.value * 0.14f).dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = state.painter,
-                                contentDescription = "$airlineIata logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                val cdnUrl = remember(airlineIata) { AviationEngine.airlineLogoCdnUrl(airlineIata) }
+                var isSuccess by remember(cdnUrl) { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(if (isSuccess) warmIvory else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!isSuccess) {
+                        MonogramFallback(airlineIata, size, accent, palette.isDark)
+                    }
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(cdnUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "$airlineIata logo",
+                        contentScale = ContentScale.Fit,
+                        onState = { state -> isSuccess = state is AsyncImagePainter.State.Success },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding((size.value * 0.14f).dp)
+                    )
+                }
             }
         }
     }
@@ -227,9 +230,9 @@ fun AircraftProfileCard(
             }
         }
 
-        // Center aircraft transparent side profile PNG
+        // Center aircraft transparent side profile WebP/PNG
         if (assetPath != null) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(assetPath)
                     .crossfade(true)

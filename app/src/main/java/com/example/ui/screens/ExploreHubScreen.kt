@@ -11,10 +11,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -58,12 +60,13 @@ fun ExploreHubScreen(
     onImportMergeClick: () -> Unit,
     onImportReplaceClick: () -> Unit,
     onOpenAboutClick: () -> Unit = {},
+    isActiveTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val lang = ui.lang
     val visited = remember(ui.logbook) { AnalyticsEngine.buildVisitedAirports(ui.logbook) }
 
-    BackHandler(enabled = ui.exploreSubView != ExploreSubView.HUB) {
+    BackHandler(enabled = isActiveTab && ui.exploreSubView != ExploreSubView.HUB) {
         vm.backFromExploreSubView()
     }
 
@@ -82,8 +85,8 @@ fun ExploreHubScreen(
         label = "exploreSubTransition"
     ) { sub ->
         when (sub) {
-            ExploreSubView.HUB -> ExploreBentoHub(ui, visited, vm, modifier)
-            ExploreSubView.GLOBE -> ExploreGlobeSubView(ui, visited, vm, modifier)
+            ExploreSubView.HUB -> ExploreBentoHub(ui, visited, vm, isActiveTab && ui.exploreSubView == ExploreSubView.HUB, modifier)
+            ExploreSubView.GLOBE -> ExploreGlobeSubView(ui, visited, vm, isActiveTab && ui.exploreSubView == ExploreSubView.GLOBE, modifier)
             ExploreSubView.AIRPORTS -> ExploreAirportsSubView(ui, visited, vm, modifier)
             ExploreSubView.WALLET -> ExploreWalletSubView(ui, vm, modifier)
             ExploreSubView.TAGS -> ExploreTagsSubView(ui, vm, modifier)
@@ -94,22 +97,10 @@ fun ExploreHubScreen(
                 onImportMergeClick = onImportMergeClick,
                 onImportReplaceClick = onImportReplaceClick,
                 onOpenAboutClick = onOpenAboutClick,
+                isActiveTab = isActiveTab,
                 modifier = modifier
             )
         }
-    }
-
-    val detail = ui.selectedTicketDetail
-    if (detail != null) {
-        TicketDetailSheet(
-            record = detail,
-            tags = ui.account.tags,
-            lang = lang,
-            db = ui.db,
-            onDismiss = { vm.dismissTicketDetail() },
-            onSave = { vm.updateFlightRecord(it) },
-            onDelete = { vm.deleteFlightRecord(detail.id) }
-        )
     }
 }
 
@@ -118,20 +109,29 @@ private fun ExploreBentoHub(
     ui: FocusFlightUiState,
     visited: List<VisitedAirportStat>,
     vm: FocusFlightViewModel,
+    isGlobeActive: Boolean,
     modifier: Modifier
 ) {
     val lang = ui.lang
     val palette = LocalLiquidPalette.current
     val latestFlight = ui.logbook.firstOrNull()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "explore_hub_content") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         Text(Strings.t(lang, "explore.title"), style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
 
         // 1. Hero Live 3D Globe Card
@@ -148,6 +148,7 @@ private fun ExploreBentoHub(
                     visitedAirports = visited,
                     interactive = false,
                     showControls = false,
+                    isActive = isGlobeActive,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(174.dp)
@@ -365,6 +366,8 @@ private fun ExploreBentoHub(
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted)
             }
         }
+        }
+        }
     }
 }
 
@@ -411,6 +414,7 @@ private fun ExploreGlobeSubView(
     ui: FocusFlightUiState,
     visited: List<VisitedAirportStat>,
     vm: FocusFlightViewModel,
+    isGlobeActive: Boolean,
     modifier: Modifier
 ) {
     val lang = ui.lang
@@ -437,6 +441,7 @@ private fun ExploreGlobeSubView(
                 visitedAirports = visited,
                 interactive = true,
                 showControls = true,
+                isActive = isGlobeActive,
                 hudStatsText = Strings.t(lang, "globe.stats", mapOf("airports" to visited.size, "routes" to routeCount)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -477,14 +482,19 @@ private fun ExploreAirportsSubView(
     }
     val dateFmt = remember { DateTimeFormatter.ofPattern("yy/MM/dd").withZone(ZoneId.systemDefault()) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "airports_header") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SubViewHeader(
             title = "${Strings.t(lang, "explore.airports.title")} (${visited.size})",
             backLabel = Strings.t(lang, "explore.back"),
@@ -531,20 +541,29 @@ private fun ExploreAirportsSubView(
             ),
             modifier = Modifier.fillMaxWidth()
         )
+        }
+        }
 
         if (visited.isEmpty()) {
+            item(key = "airports_empty") {
             IosGlassCard {
                 Text(Strings.t(lang, "airports.empty"), style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
             }
+            }
         } else if (list.isEmpty()) {
+            item(key = "airports_nomatch") {
             IosGlassCard {
                 Text(Strings.t(lang, "airports.noMatch"), style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
             }
+            }
         } else {
-            IosGroupedSection {
-                list.forEachIndexed { idx, ap ->
-                    val lastStr = remember(ap.lastVisitMs) { dateFmt.format(Instant.ofEpochMilli(ap.lastVisitMs)) }
-                    val isFocused = focusedIata == ap.iata
+            items(list, key = { it.iata }) { ap ->
+                val lastStr = remember(ap.lastVisitMs) { dateFmt.format(Instant.ofEpochMilli(ap.lastVisitMs)) }
+                val isFocused = focusedIata == ap.iata
+                IosGlassCard(
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(0.dp)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -567,7 +586,6 @@ private fun ExploreAirportsSubView(
                             color = palette.textSecondary
                         )
                     }
-                    if (idx < list.lastIndex) IosInsetDivider(14.dp)
                 }
             }
         }
@@ -596,14 +614,19 @@ private fun ExploreWalletSubView(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "wallet_header") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SubViewHeader(
             title = Strings.t(lang, "explore.wallet.title"),
             backLabel = Strings.t(lang, "explore.back"),
@@ -642,13 +665,17 @@ private fun ExploreWalletSubView(
                 ) { filterTag = t.id }
             }
         }
+        }
+        }
 
         if (tickets.isEmpty()) {
+            item(key = "wallet_empty") {
             IosGlassCard {
                 Text(Strings.t(lang, "tickets.empty"), style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
             }
+            }
         } else {
-            tickets.forEach { rec ->
+            items(tickets, key = { it.id }) { rec ->
                 val dateLabel = remember(rec.completedAtIso) {
                     runCatching { dateFmt.format(Instant.ofEpochMilli(AnalyticsEngine.parseEpochMs(rec.completedAtIso))) }
                         .getOrDefault(rec.completedAtIso.take(10))
@@ -767,14 +794,22 @@ private fun ExploreTagsSubView(
         "work", "palette", "headphones", "brain", "run", "music", "coffee"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
+    LazyColumn(
+        state = rememberLazyListState(),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFocusTopBarHeight.current + 4.dp,
+            bottom = 104.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "tags_content") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         SubViewHeader(
             title = Strings.t(lang, "explore.tags.title"),
             backLabel = Strings.t(lang, "explore.back"),
@@ -878,6 +913,8 @@ private fun ExploreTagsSubView(
                 }
                 if (idx < ui.account.tags.lastIndex) IosInsetDivider(56.dp)
             }
+        }
+        }
         }
     }
 }

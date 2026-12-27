@@ -72,6 +72,7 @@ fun ExploreSettingsSubView(
     onImportMergeClick: () -> Unit,
     onImportReplaceClick: () -> Unit,
     onOpenAboutClick: () -> Unit = {},
+    isActiveTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -501,7 +502,7 @@ fun ExploreSettingsSubView(
         }
     }
 
-    if (showResetLocConfirm) {
+    if (isActiveTab && showResetLocConfirm) {
         AlertDialog(
             onDismissRequest = { showResetLocConfirm = false },
             containerColor = palette.sheetBg,
@@ -518,7 +519,7 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (showClearConfirm) {
+    if (isActiveTab && showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             containerColor = palette.sheetBg,
@@ -540,7 +541,7 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (showFactoryConfirm) {
+    if (isActiveTab && showFactoryConfirm) {
         AlertDialog(
             onDismissRequest = { showFactoryConfirm = false },
             containerColor = palette.sheetBg,
@@ -557,7 +558,7 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (showCountrySheet && geoCatalog != null) {
+    if (isActiveTab && showCountrySheet && geoCatalog != null) {
         val sheetFieldColors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = palette.accent,
             unfocusedBorderColor = Color.Transparent,
@@ -685,7 +686,7 @@ fun ExploreSettingsSubView(
         }
     }
 
-    if (showAirportSheet && geoCatalog != null && selectedCountry != null) {
+    if (isActiveTab && showAirportSheet && geoCatalog != null && selectedCountry != null) {
         val sheetFieldColors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = palette.accent,
             unfocusedBorderColor = Color.Transparent,
