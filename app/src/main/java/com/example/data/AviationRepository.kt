@@ -2,16 +2,11 @@ package com.example.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.double
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 data class AviationDatabase(
     val airports: List<Airport>,
@@ -33,291 +28,797 @@ data class AviationDatabase(
 )
 
 class AviationRepository(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
-    private var cached: AviationDatabase? = null
+    private var cachedCore: AviationDatabase? = null
 
-    suspend fun loadDatabase(): AviationDatabase {
-        cached?.let { return it }
-        return withContext(Dispatchers.IO) {
-            cached?.let { return@withContext it }
+    @Volatile
+    private var cachedFull: AviationDatabase? = null
 
-            val airports = parseAirports(readAsset("data/airports.json"))
-            val airportByIata = airports.associateBy { it.iata }
+    private val coreMutex = Mutex()
+    private val deferredMutex = Mutex()
 
-            val airlines = parseAirlines(readAsset("data/airlines.json"))
-            val airlineByIata = airlines.associateBy { it.iata }
+    /** True once Tier 1 (dispatch-essential) data is ready for interaction. */
+    val isCoreReady: Boolean
+        get() = cachedCore != null || cachedFull != null
 
-            val routes = parseRoutes(readAsset("data/routes.json"))
-            val navaids = parseNavaids(readAsset("data/navaids.json"))
-            val aircraftList = parseAircraft(readAsset("data/aircraft.json"))
-            val aircraftByCode = aircraftList.associateBy { it.code }
-            val airways = parseAirways(readAsset("data/airways.json"))
+    /** True once Tier 2 (world coastlines, VOR/DME navaids, published airways) is merged. */
+    val isMapReady: Boolean
+        get() = cachedFull != null
 
-            val schedObj = json.parseToJsonElement(readAsset("data/schedules.json")).jsonObject
-            val metroGroups = parseMetroGroups(schedObj["metroGroups"]?.jsonArray)
-            val metroByIata = buildMap {
-                metroGroups.forEach { mg ->
-                    mg.airports.forEach { code -> put(code, mg) }
+    /**
+     * Tier 1 (Critical path): Loads dispatch-essential datasets in parallel using low-allocation
+     * [StreamingJsonReader] without building intermediate `JsonElement` DOM AST trees.
+     *
+     * Deferred map layers (`worldPolygons`, `navaids`, `airways`) default to empty until
+     * [loadDeferredMapData] completes (or already populated if the full database is cached).
+     */
+    suspend fun loadCoreDatabase(): AviationDatabase {
+        cachedFull?.let { return it }
+        cachedCore?.let { return it }
+        return coreMutex.withLock {
+            cachedFull?.let { return@withLock it }
+            cachedCore?.let { return@withLock it }
+
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val routesDeferred = async { parseRoutesStream() }
+                    val airportsDeferred = async { parseAirportsStream() }
+                    val airlinesDeferred = async { parseAirlinesStream() }
+                    val schedulesDeferred = async { parseSchedulesStream() }
+                    val aircraftDeferred = async { parseAircraftStream() }
+                    val assetsDeferred = async { listBundledVisualAssets() }
+
+                    val (airports, airportByIata) = airportsDeferred.await()
+                    val (airlines, airlineByIata) = airlinesDeferred.await()
+                    val (aircraftList, aircraftByCode) = aircraftDeferred.await()
+                    val schedules = schedulesDeferred.await()
+                    val routes = routesDeferred.await()
+                    val (aircraftFiles, logoFiles) = assetsDeferred.await()
+
+                    AviationDatabase(
+                        airports = airports,
+                        airportByIata = airportByIata,
+                        airlines = airlines,
+                        airlineByIata = airlineByIata,
+                        routes = routes,
+                        navaids = emptyList(),
+                        aircraftList = aircraftList,
+                        aircraftByCode = aircraftByCode,
+                        airways = emptyList(),
+                        metroGroups = schedules.metroGroups,
+                        metroByIata = schedules.metroByIata,
+                        routeEquipmentOverrides = schedules.routeEquipmentOverrides,
+                        realSchedules = schedules.realSchedules,
+                        worldPolygons = emptyList(),
+                        availableAircraftAssets = aircraftFiles,
+                        availableLogoPngAssets = logoFiles
+                    ).also { cachedCore = it }
                 }
             }
-            val equipOverrides = parseEquipOverrides(schedObj["routeEquipmentOverrides"]?.jsonObject)
-            val realSchedules = parseRealSchedules(schedObj["realSchedules"]?.jsonObject)
+        }
+    }
 
-            val worldPolygons = parseWorldMap(readAsset("data/world_map.json"))
+    /**
+     * Tier 2 (Deferred background): Loads `world_map.json`, `navaids.json`, and `airways.json`
+     * in parallel via [StreamingJsonReader] and merges them into the cached [AviationDatabase].
+     */
+    suspend fun loadDeferredMapData(base: AviationDatabase? = null): AviationDatabase {
+        cachedFull?.let { return it }
+        val core = base ?: loadCoreDatabase()
+        return deferredMutex.withLock {
+            cachedFull?.let { return@withLock it }
 
-            val aircraftFiles = runCatching {
-                context.assets.list("aircraft")?.map { it.lowercase() }?.toSet() ?: emptySet()
-            }.getOrDefault(emptySet())
+            withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val worldDeferred = async { parseWorldMapStream() }
+                    val navaidsDeferred = async { parseNavaidsStream() }
+                    val airwaysDeferred = async { parseAirwaysStream() }
 
-            val logoFiles = runCatching {
-                context.assets.list("logos")
-                    ?.filter { it.endsWith(".png", ignoreCase = true) }
-                    ?.map { it.substringBeforeLast('.').uppercase() }
-                    ?.toSet() ?: emptySet()
-            }.getOrDefault(emptySet())
+                    core.copy(
+                        navaids = navaidsDeferred.await(),
+                        airways = airwaysDeferred.await(),
+                        worldPolygons = worldDeferred.await()
+                    ).also { full ->
+                        cachedCore = full
+                        cachedFull = full
+                    }
+                }
+            }
+        }
+    }
 
-            AviationDatabase(
-                airports = airports,
-                airportByIata = airportByIata,
-                airlines = airlines,
-                airlineByIata = airlineByIata,
-                routes = routes,
-                navaids = navaids,
-                aircraftList = aircraftList,
-                aircraftByCode = aircraftByCode,
-                airways = airways,
+    /**
+     * Backwards-compatible full database loader returning all Tier 1 + Tier 2 datasets.
+     */
+    suspend fun loadDatabase(): AviationDatabase {
+        cachedFull?.let { return it }
+        val core = loadCoreDatabase()
+        return loadDeferredMapData(core)
+    }
+
+    private fun listBundledVisualAssets(): Pair<Set<String>, Set<String>> {
+        val aircraftFiles = runCatching {
+            context.assets.list("aircraft")?.map { it.lowercase() }?.toSet() ?: emptySet()
+        }.getOrDefault(emptySet())
+
+        val logoFiles = runCatching {
+            context.assets.list("logos")
+                ?.filter { it.endsWith(".png", ignoreCase = true) }
+                ?.map { it.substringBeforeLast('.').uppercase() }
+                ?.toSet() ?: emptySet()
+        }.getOrDefault(emptySet())
+
+        return aircraftFiles to logoFiles
+    }
+
+    private inline fun <T> withStreamReader(
+        path: String,
+        bufferBytes: Int = 16 * 1024,
+        block: (StreamingJsonReader) -> T
+    ): T {
+        return context.assets.open(path).use { rawStream ->
+            StreamingJsonReader(rawStream, bufferBytes).use(block)
+        }
+    }
+
+    private fun parseAirportsStream(): Pair<List<Airport>, Map<String, Airport>> =
+        withStreamReader("data/airports.json", bufferBytes = 32 * 1024) { reader ->
+            val result = ArrayList<Airport>(5600)
+            val byIata = HashMap<String, Airport>(8192)
+            val shortCache = ShortAsciiStringCache(512)
+            val longPool = HashMap<String, String>(1024)
+
+            reader.beginArray()
+            var firstRow = true
+            while (reader.hasNextArrayElement(firstRow)) {
+                firstRow = false
+                reader.beginArray()
+                var idx = 0
+                var firstCol = true
+                var iata = ""
+                var name = ""
+                var city = ""
+                var country = ""
+                var iso = ""
+                var region = ""
+                var lat = 0.0
+                var lon = 0.0
+                var tzOffset = 0.0
+                var tzName = ""
+                var hubScore = 0
+                var sizeCode = ""
+                var zh = ""
+
+                while (reader.hasNextArrayElement(firstCol)) {
+                    firstCol = false
+                    when (idx) {
+                        0 -> iata = reader.nextStringSafe()
+                        1 -> name = reader.nextStringSafe()
+                        2 -> city = reader.nextStringSafe()
+                        3 -> country = reader.nextInternedStringSafe(shortCache, longPool)
+                        4 -> iso = reader.nextInternedStringSafe(shortCache, longPool)
+                        5 -> region = reader.nextInternedStringSafe(shortCache, longPool)
+                        6 -> lat = reader.nextDoubleSafe(0.0)
+                        7 -> lon = reader.nextDoubleSafe(0.0)
+                        8 -> tzOffset = reader.nextDoubleSafe(0.0)
+                        9 -> tzName = reader.nextInternedStringSafe(shortCache, longPool)
+                        10 -> hubScore = reader.nextIntSafe(0)
+                        11 -> sizeCode = reader.nextInternedStringSafe(shortCache)
+                        12 -> zh = reader.nextStringSafe()
+                        else -> reader.skipValue()
+                    }
+                    idx++
+                }
+                reader.endArray()
+                if (idx < 12) continue
+
+                val sizeInt = when {
+                    sizeCode.equals("L", ignoreCase = true) || sizeCode == "3" -> 3
+                    sizeCode.equals("M", ignoreCase = true) || sizeCode == "2" -> 2
+                    else -> 1
+                }
+                val airport = Airport(
+                    iata = iata,
+                    name = name,
+                    city = city,
+                    country = country,
+                    iso = iso,
+                    region = region,
+                    lat = lat,
+                    lon = lon,
+                    tzOffset = tzOffset,
+                    tzName = tzName,
+                    hubScore = hubScore,
+                    size = sizeInt,
+                    zh = zh
+                )
+                result.add(airport)
+                byIata[iata] = airport
+            }
+            reader.endArray()
+            result to byIata
+        }
+
+    private fun parseAirlinesStream(): Pair<List<Airline>, Map<String, Airline>> =
+        withStreamReader("data/airlines.json", bufferBytes = 16 * 1024) { reader ->
+            val result = ArrayList<Airline>(640)
+            val byIata = HashMap<String, Airline>(1024)
+            val shortCache = ShortAsciiStringCache(256)
+            val longPool = HashMap<String, String>(128)
+
+            reader.beginArray()
+            var firstRow = true
+            while (reader.hasNextArrayElement(firstRow)) {
+                firstRow = false
+                reader.beginArray()
+                var idx = 0
+                var firstCol = true
+                var iata = ""
+                var icao = ""
+                var name = ""
+                var zh = ""
+                var iso = ""
+                var region = ""
+                var routeCount = 0
+                var color = ""
+                var fleet: List<String> = emptyList()
+                var intl = false
+                var alliance = ""
+                var ticketPrefix = ""
+                var regPrefix = ""
+
+                while (reader.hasNextArrayElement(firstCol)) {
+                    firstCol = false
+                    when (idx) {
+                        0 -> iata = reader.nextStringSafe()
+                        1 -> icao = reader.nextStringSafe()
+                        2 -> name = reader.nextStringSafe()
+                        3 -> zh = reader.nextStringSafe()
+                        4 -> iso = reader.nextInternedStringSafe(shortCache, longPool)
+                        5 -> region = reader.nextInternedStringSafe(shortCache, longPool)
+                        6 -> routeCount = reader.nextIntSafe(0)
+                        7 -> color = reader.nextStringSafe()
+                        8 -> fleet = readCompactStringList(reader, shortCache, longPool)
+                        9 -> intl = reader.nextIntlFlag()
+                        10 -> alliance = reader.nextInternedStringSafe(shortCache, longPool)
+                        11 -> ticketPrefix = reader.nextStringSafe()
+                        12 -> regPrefix = reader.nextStringSafe()
+                        else -> reader.skipValue()
+                    }
+                    idx++
+                }
+                reader.endArray()
+                if (idx < 13) continue
+
+                val airline = Airline(
+                    iata = iata,
+                    icao = icao,
+                    name = name,
+                    zh = zh,
+                    iso = iso,
+                    region = region,
+                    routeCount = routeCount,
+                    color = color,
+                    fleet = fleet,
+                    intlCapable = intl,
+                    alliance = alliance,
+                    ticketPrefix = ticketPrefix,
+                    regPrefix = regPrefix
+                )
+                result.add(airline)
+                byIata[iata] = airline
+            }
+            reader.endArray()
+            result to byIata
+        }
+
+    private fun parseRoutesStream(): Map<String, Map<String, RouteInfo>> =
+        withStreamReader("data/routes.json", bufferBytes = 32 * 1024) { reader ->
+            val out = HashMap<String, Map<String, RouteInfo>>(5120)
+            val iataCache = ShortAsciiStringCache(8192)
+            val carrierCache = ShortAsciiStringCache(1024)
+
+            reader.beginObject()
+            var firstOrig = true
+            while (reader.hasNextObjectEntry(firstOrig)) {
+                firstOrig = false
+                val orig = reader.nextNameInterned(iataCache)
+                val inner = HashMap<String, RouteInfo>(8)
+                reader.beginObject()
+                var firstDest = true
+                while (reader.hasNextObjectEntry(firstDest)) {
+                    firstDest = false
+                    val dest = reader.nextNameInterned(iataCache)
+                    reader.beginArray()
+                    var valid = false
+                    var blockMin = 60
+                    var carriers: List<String> = emptyList()
+                    if (reader.hasNextArrayElement(true)) {
+                        blockMin = reader.nextIntSafe(60)
+                        if (reader.hasNextArrayElement(false)) {
+                            carriers = readCompactStringList(reader, carrierCache, null)
+                            valid = true
+                            while (reader.hasNextArrayElement(false)) {
+                                reader.skipValue()
+                            }
+                        }
+                    }
+                    reader.endArray()
+                    if (valid) {
+                        inner[dest] = RouteInfo(blockMin = blockMin, carriers = carriers)
+                    }
+                }
+                reader.endObject()
+                out[orig] = inner
+            }
+            reader.endObject()
+            out
+        }
+
+    private fun parseNavaidsStream(): List<Navaid> =
+        withStreamReader("data/navaids.json", bufferBytes = 16 * 1024) { reader ->
+            val result = ArrayList<Navaid>(2048)
+            val isoCache = ShortAsciiStringCache(256)
+
+            reader.beginArray()
+            var firstRow = true
+            while (reader.hasNextArrayElement(firstRow)) {
+                firstRow = false
+                reader.beginArray()
+                var idx = 0
+                var firstCol = true
+                var ident = ""
+                var name = ""
+                var lat = 0.0
+                var lon = 0.0
+                var freq = ""
+                var iso = ""
+
+                while (reader.hasNextArrayElement(firstCol)) {
+                    firstCol = false
+                    when (idx) {
+                        0 -> ident = reader.nextStringSafe()
+                        1 -> name = reader.nextStringSafe()
+                        2 -> lat = reader.nextDoubleSafe(0.0)
+                        3 -> lon = reader.nextDoubleSafe(0.0)
+                        4 -> freq = reader.nextStringSafe()
+                        5 -> iso = reader.nextInternedStringSafe(isoCache)
+                        else -> reader.skipValue()
+                    }
+                    idx++
+                }
+                reader.endArray()
+                if (idx < 6) continue
+
+                result.add(
+                    Navaid(
+                        ident = ident,
+                        name = name,
+                        lat = lat,
+                        lon = lon,
+                        freq = freq,
+                        iso = iso
+                    )
+                )
+            }
+            reader.endArray()
+            result
+        }
+
+    private fun parseAircraftStream(): Pair<List<Aircraft>, Map<String, Aircraft>> =
+        withStreamReader("data/aircraft.json", bufferBytes = 16 * 1024) { reader ->
+            val result = ArrayList<Aircraft>(32)
+            val byCode = HashMap<String, Aircraft>(64)
+
+            reader.beginArray()
+            var firstRow = true
+            while (reader.hasNextArrayElement(firstRow)) {
+                firstRow = false
+                var code = ""
+                var name = ""
+                var manufacturer = ""
+                var category = "narrowbody"
+                var categoryZh = ""
+                var profileType = "a320"
+                var lengthScale = 0.92
+                var hasWinglets = true
+                var hasMask = false
+                var enginesCount = 2
+                var isProp = false
+                var cruiseKmh = 835
+                var cruiseKts = 450
+                var mach = 0.78
+                var cruiseAltFt = 37000
+                var maxRangeKm = 6000
+                var seats = "180"
+                var engines = "2× Turbofan"
+                var climbMin = 16
+                var descentMin = 18
+                var climbDistKm = 150
+                var descentDistKm = 180
+
+                reader.beginObject()
+                var firstKey = true
+                while (reader.hasNextObjectEntry(firstKey)) {
+                    firstKey = false
+                    when (reader.nextName()) {
+                        "code" -> code = reader.nextStringSafe()
+                        "name" -> name = reader.nextStringSafe()
+                        "manufacturer" -> manufacturer = reader.nextStringSafe()
+                        "category" -> category = reader.nextStringSafe()
+                        "categoryZh" -> categoryZh = reader.nextStringSafe()
+                        "profileType" -> profileType = reader.nextStringSafe()
+                        "lengthScale" -> lengthScale = reader.nextDoubleSafe(0.92)
+                        "hasWinglets" -> hasWinglets = reader.nextBooleanSafe(true)
+                        "hasMask" -> hasMask = reader.nextBooleanSafe(false)
+                        "enginesCount" -> enginesCount = reader.nextIntSafe(2)
+                        "isProp" -> isProp = reader.nextBooleanSafe(false)
+                        "cruiseKmh" -> cruiseKmh = reader.nextIntSafe(835)
+                        "cruiseKts" -> cruiseKts = reader.nextIntSafe(450)
+                        "mach" -> mach = reader.nextDoubleSafe(0.78)
+                        "cruiseAltFt" -> cruiseAltFt = reader.nextIntSafe(37000)
+                        "maxRangeKm" -> maxRangeKm = reader.nextIntSafe(6000)
+                        "seats" -> seats = reader.nextStringSafe()
+                        "engines" -> engines = reader.nextStringSafe()
+                        "climbMin" -> climbMin = reader.nextIntSafe(16)
+                        "descentMin" -> descentMin = reader.nextIntSafe(18)
+                        "climbDistKm" -> climbDistKm = reader.nextIntSafe(150)
+                        "descentDistKm" -> descentDistKm = reader.nextIntSafe(180)
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+
+                val ac = Aircraft(
+                    code = code,
+                    name = name,
+                    manufacturer = manufacturer,
+                    category = category,
+                    categoryZh = categoryZh,
+                    profileType = profileType,
+                    lengthScale = lengthScale,
+                    hasWinglets = hasWinglets,
+                    hasMask = hasMask,
+                    enginesCount = enginesCount,
+                    isProp = isProp,
+                    cruiseKmh = cruiseKmh,
+                    cruiseKts = cruiseKts,
+                    mach = mach,
+                    cruiseAltFt = cruiseAltFt,
+                    maxRangeKm = maxRangeKm,
+                    seats = seats,
+                    engines = engines,
+                    climbMin = climbMin,
+                    descentMin = descentMin,
+                    climbDistKm = climbDistKm,
+                    descentDistKm = descentDistKm
+                )
+                result.add(ac)
+                byCode[code] = ac
+            }
+            reader.endArray()
+            result to byCode
+        }
+
+    private fun parseAirwaysStream(): List<PublishedAirway> =
+        withStreamReader("data/airways.json", bufferBytes = 16 * 1024) { reader ->
+            val result = ArrayList<PublishedAirway>(32)
+
+            reader.beginArray()
+            var firstRow = true
+            while (reader.hasNextArrayElement(firstRow)) {
+                firstRow = false
+                var id = ""
+                var name = ""
+                var nameEn: String? = null
+                var region = ""
+                var type = "ATS"
+                var windMin = 0
+                var desc = ""
+                var descEn = ""
+                var waypoints: List<Waypoint> = emptyList()
+
+                reader.beginObject()
+                var firstKey = true
+                while (reader.hasNextObjectEntry(firstKey)) {
+                    firstKey = false
+                    when (reader.nextName()) {
+                        "id" -> id = reader.nextStringSafe()
+                        "name" -> name = reader.nextStringSafe()
+                        "nameEn" -> nameEn = reader.nextStringSafe()
+                        "region" -> region = reader.nextStringSafe()
+                        "type" -> type = reader.nextStringSafe()
+                        "windMin" -> windMin = reader.nextIntSafe(0)
+                        "desc" -> desc = reader.nextStringSafe()
+                        "descEn" -> descEn = reader.nextStringSafe()
+                        "waypoints" -> {
+                            val wpts = ArrayList<Waypoint>(8)
+                            reader.beginArray()
+                            var firstWpt = true
+                            while (reader.hasNextArrayElement(firstWpt)) {
+                                firstWpt = false
+                                reader.beginArray()
+                                var idx = 0
+                                var firstCol = true
+                                var wIdent = ""
+                                var wName = ""
+                                var wLat = 0.0
+                                var wLon = 0.0
+                                var wType = ""
+                                while (reader.hasNextArrayElement(firstCol)) {
+                                    firstCol = false
+                                    when (idx) {
+                                        0 -> wIdent = reader.nextStringSafe()
+                                        1 -> wName = reader.nextStringSafe()
+                                        2 -> wLat = reader.nextDoubleSafe(0.0)
+                                        3 -> wLon = reader.nextDoubleSafe(0.0)
+                                        4 -> wType = reader.nextStringSafe()
+                                        else -> reader.skipValue()
+                                    }
+                                    idx++
+                                }
+                                reader.endArray()
+                                if (idx >= 5) {
+                                    wpts.add(
+                                        Waypoint(
+                                            ident = wIdent,
+                                            name = wName,
+                                            lat = wLat,
+                                            lon = wLon,
+                                            type = wType
+                                        )
+                                    )
+                                }
+                            }
+                            reader.endArray()
+                            waypoints = wpts
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+
+                result.add(
+                    PublishedAirway(
+                        id = id,
+                        name = name,
+                        nameEn = nameEn ?: name,
+                        region = region,
+                        type = type,
+                        windMin = windMin,
+                        desc = desc,
+                        descEn = descEn,
+                        waypoints = waypoints
+                    )
+                )
+            }
+            reader.endArray()
+            result
+        }
+
+    private data class ParsedSchedules(
+        val metroGroups: List<MetroGroup>,
+        val metroByIata: Map<String, MetroGroup>,
+        val routeEquipmentOverrides: Map<String, Map<String, List<String>>>,
+        val realSchedules: Map<String, Map<String, List<ScheduleSlot>>>
+    )
+
+    private fun parseSchedulesStream(): ParsedSchedules =
+        withStreamReader("data/schedules.json", bufferBytes = 16 * 1024) { reader ->
+            var metroGroups: List<MetroGroup> = emptyList()
+            var equipOverrides: Map<String, Map<String, List<String>>> = emptyMap()
+            var realSchedules: Map<String, Map<String, List<ScheduleSlot>>> = emptyMap()
+            val shortCache = ShortAsciiStringCache(128)
+
+            reader.beginObject()
+            var firstKey = true
+            while (reader.hasNextObjectEntry(firstKey)) {
+                firstKey = false
+                when (reader.nextName()) {
+                    "metroGroups" -> metroGroups = readMetroGroups(reader, shortCache)
+                    "routeEquipmentOverrides" -> equipOverrides = readEquipOverrides(reader, shortCache)
+                    "realSchedules" -> realSchedules = readRealSchedules(reader, shortCache)
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+
+            val metroByIata = HashMap<String, MetroGroup>(metroGroups.size * 3)
+            for (mg in metroGroups) {
+                for (code in mg.airports) {
+                    metroByIata[code] = mg
+                }
+            }
+
+            ParsedSchedules(
                 metroGroups = metroGroups,
                 metroByIata = metroByIata,
                 routeEquipmentOverrides = equipOverrides,
-                realSchedules = realSchedules,
-                worldPolygons = worldPolygons,
-                availableAircraftAssets = aircraftFiles,
-                availableLogoPngAssets = logoFiles
-            ).also { cached = it }
-        }
-    }
-
-    private fun readAsset(path: String): String =
-        context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
-
-    private fun parseAirports(raw: String): List<Airport> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        val result = ArrayList<Airport>(arr.size)
-        for (el in arr) {
-            val row = el.jsonArray
-            if (row.size < 12) continue
-            val sizeCode = row[11].jsonPrimitive.content.uppercase()
-            val sizeInt = when (sizeCode) {
-                "L", "3" -> 3
-                "M", "2" -> 2
-                else -> 1
-            }
-            result.add(
-                Airport(
-                    iata = row[0].jsonPrimitive.content,
-                    name = row[1].jsonPrimitive.content,
-                    city = row[2].jsonPrimitive.content,
-                    country = row[3].jsonPrimitive.content,
-                    iso = row[4].jsonPrimitive.content,
-                    region = row[5].jsonPrimitive.content,
-                    lat = row[6].jsonPrimitive.content.toDoubleOrNull() ?: 0.0,
-                    lon = row[7].jsonPrimitive.content.toDoubleOrNull() ?: 0.0,
-                    tzOffset = row[8].jsonPrimitive.content.toDoubleOrNull() ?: 0.0,
-                    tzName = row[9].jsonPrimitive.content,
-                    hubScore = row[10].jsonPrimitive.content.toIntOrNull() ?: 0,
-                    size = sizeInt,
-                    zh = if (row.size > 12) row[12].jsonPrimitive.content else ""
-                )
+                realSchedules = realSchedules
             )
         }
-        return result
-    }
 
-    private fun parseAirlines(raw: String): List<Airline> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        val result = ArrayList<Airline>(arr.size)
-        for (el in arr) {
-            val row = el.jsonArray
-            if (row.size < 13) continue
-            val fleet = row[8].jsonArray.map { it.jsonPrimitive.content }
-            val intlRaw = row[9].jsonPrimitive
-            val intl = intlRaw.content == "1" || intlRaw.content.equals("true", ignoreCase = true)
-            result.add(
-                Airline(
-                    iata = row[0].jsonPrimitive.content,
-                    icao = row[1].jsonPrimitive.content,
-                    name = row[2].jsonPrimitive.content,
-                    zh = row[3].jsonPrimitive.content,
-                    iso = row[4].jsonPrimitive.content,
-                    region = row[5].jsonPrimitive.content,
-                    routeCount = row[6].jsonPrimitive.content.toIntOrNull() ?: 0,
-                    color = row[7].jsonPrimitive.content,
-                    fleet = fleet,
-                    intlCapable = intl,
-                    alliance = row[10].jsonPrimitive.content,
-                    ticketPrefix = row[11].jsonPrimitive.content,
-                    regPrefix = row[12].jsonPrimitive.content
-                )
-            )
-        }
-        return result
-    }
-
-    private fun parseRoutes(raw: String): Map<String, Map<String, RouteInfo>> {
-        val root = json.parseToJsonElement(raw).jsonObject
-        val out = HashMap<String, Map<String, RouteInfo>>(root.size)
-        for ((orig, destsEl) in root) {
-            val destsObj = destsEl.jsonObject
-            val inner = HashMap<String, RouteInfo>(destsObj.size)
-            for ((dest, tupleEl) in destsObj) {
-                val tuple = tupleEl.jsonArray
-                if (tuple.size < 2) continue
-                val blockMin = tuple[0].jsonPrimitive.content.toIntOrNull() ?: 60
-                val carriers = tuple[1].jsonArray.map { it.jsonPrimitive.content }
-                inner[dest] = RouteInfo(blockMin = blockMin, carriers = carriers)
+    private fun readMetroGroups(
+        reader: StreamingJsonReader,
+        shortCache: ShortAsciiStringCache
+    ): List<MetroGroup> {
+        if (reader.nextNullIfPresent()) return emptyList()
+        val list = ArrayList<MetroGroup>(24)
+        reader.beginArray()
+        var first = true
+        while (reader.hasNextArrayElement(first)) {
+            first = false
+            var cityZh = ""
+            var cityEn = ""
+            var airports: List<String> = emptyList()
+            reader.beginObject()
+            var firstKey = true
+            while (reader.hasNextObjectEntry(firstKey)) {
+                firstKey = false
+                when (reader.nextName()) {
+                    "cityZh" -> cityZh = reader.nextStringSafe()
+                    "cityEn" -> cityEn = reader.nextStringSafe()
+                    "airports" -> airports = readCompactStringList(reader, shortCache, null)
+                    else -> reader.skipValue()
+                }
             }
-            out[orig] = inner
+            reader.endObject()
+            list.add(MetroGroup(cityZh = cityZh, cityEn = cityEn, airports = airports))
         }
+        reader.endArray()
+        return list
+    }
+
+    private fun readEquipOverrides(
+        reader: StreamingJsonReader,
+        shortCache: ShortAsciiStringCache
+    ): Map<String, Map<String, List<String>>> {
+        if (reader.nextNullIfPresent()) return emptyMap()
+        val out = LinkedHashMap<String, Map<String, List<String>>>(64)
+        reader.beginObject()
+        var firstRoute = true
+        while (reader.hasNextObjectEntry(firstRoute)) {
+            firstRoute = false
+            val routeKey = reader.nextName()
+            val carriersMap = LinkedHashMap<String, List<String>>(4)
+            reader.beginObject()
+            var firstCarrier = true
+            while (reader.hasNextObjectEntry(firstCarrier)) {
+                firstCarrier = false
+                val carrier = reader.nextNameInterned(shortCache)
+                carriersMap[carrier] = readCompactStringList(reader, shortCache, null)
+            }
+            reader.endObject()
+            out[routeKey] = carriersMap
+        }
+        reader.endObject()
         return out
     }
 
-    private fun parseNavaids(raw: String): List<Navaid> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        val result = ArrayList<Navaid>(arr.size)
-        for (el in arr) {
-            val row = el.jsonArray
-            if (row.size < 6) continue
-            result.add(
-                Navaid(
-                    ident = row[0].jsonPrimitive.content,
-                    name = row[1].jsonPrimitive.content,
-                    lat = row[2].jsonPrimitive.double,
-                    lon = row[3].jsonPrimitive.double,
-                    freq = row[4].jsonPrimitive.content,
-                    iso = row[5].jsonPrimitive.content
-                )
-            )
-        }
-        return result
-    }
-
-    private fun parseAircraft(raw: String): List<Aircraft> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        return arr.map { el ->
-            val o = el.jsonObject
-            Aircraft(
-                code = o["code"]!!.jsonPrimitive.content,
-                name = o["name"]!!.jsonPrimitive.content,
-                manufacturer = o["manufacturer"]?.jsonPrimitive?.content ?: "",
-                category = o["category"]?.jsonPrimitive?.content ?: "narrowbody",
-                categoryZh = o["categoryZh"]?.jsonPrimitive?.content ?: "",
-                profileType = o["profileType"]?.jsonPrimitive?.content ?: "a320",
-                lengthScale = o["lengthScale"]?.jsonPrimitive?.double ?: 0.92,
-                hasWinglets = o["hasWinglets"]?.jsonPrimitive?.boolean ?: true,
-                hasMask = o["hasMask"]?.jsonPrimitive?.boolean ?: false,
-                enginesCount = o["enginesCount"]?.jsonPrimitive?.int ?: 2,
-                isProp = o["isProp"]?.jsonPrimitive?.boolean ?: false,
-                cruiseKmh = o["cruiseKmh"]?.jsonPrimitive?.int ?: 835,
-                cruiseKts = o["cruiseKts"]?.jsonPrimitive?.int ?: 450,
-                mach = o["mach"]?.jsonPrimitive?.double ?: 0.78,
-                cruiseAltFt = o["cruiseAltFt"]?.jsonPrimitive?.int ?: 37000,
-                maxRangeKm = o["maxRangeKm"]?.jsonPrimitive?.int ?: 6000,
-                seats = o["seats"]?.jsonPrimitive?.content ?: "180",
-                engines = o["engines"]?.jsonPrimitive?.content ?: "2× Turbofan",
-                climbMin = o["climbMin"]?.jsonPrimitive?.int ?: 16,
-                descentMin = o["descentMin"]?.jsonPrimitive?.int ?: 18,
-                climbDistKm = o["climbDistKm"]?.jsonPrimitive?.int ?: 150,
-                descentDistKm = o["descentDistKm"]?.jsonPrimitive?.int ?: 180
-            )
-        }
-    }
-
-    private fun parseAirways(raw: String): List<PublishedAirway> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        return arr.map { el ->
-            val o = el.jsonObject
-            val wpts = o["waypoints"]?.jsonArray?.map { wEl ->
-                val w = wEl.jsonArray
-                Waypoint(
-                    ident = w[0].jsonPrimitive.content,
-                    name = w[1].jsonPrimitive.content,
-                    lat = w[2].jsonPrimitive.double,
-                    lon = w[3].jsonPrimitive.double,
-                    type = w[4].jsonPrimitive.content
-                )
-            } ?: emptyList()
-            PublishedAirway(
-                id = o["id"]!!.jsonPrimitive.content,
-                name = o["name"]!!.jsonPrimitive.content,
-                nameEn = o["nameEn"]?.jsonPrimitive?.content ?: o["name"]!!.jsonPrimitive.content,
-                region = o["region"]?.jsonPrimitive?.content ?: "",
-                type = o["type"]?.jsonPrimitive?.content ?: "ATS",
-                windMin = o["windMin"]?.jsonPrimitive?.int ?: 0,
-                desc = o["desc"]?.jsonPrimitive?.content ?: "",
-                descEn = o["descEn"]?.jsonPrimitive?.content ?: "",
-                waypoints = wpts
-            )
-        }
-    }
-
-    private fun parseMetroGroups(arr: JsonArray?): List<MetroGroup> {
-        if (arr == null) return emptyList()
-        return arr.map { el ->
-            val o = el.jsonObject
-            MetroGroup(
-                cityZh = o["cityZh"]?.jsonPrimitive?.content ?: "",
-                cityEn = o["cityEn"]?.jsonPrimitive?.content ?: "",
-                airports = o["airports"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
-            )
-        }
-    }
-
-    private fun parseEquipOverrides(obj: JsonObject?): Map<String, Map<String, List<String>>> {
-        if (obj == null) return emptyMap()
-        return obj.mapValues { (_, carrierObj) ->
-            carrierObj.jsonObject.mapValues { (_, listEl) ->
-                listEl.jsonArray.map { it.jsonPrimitive.content }
-            }
-        }
-    }
-
-    private fun parseRealSchedules(obj: JsonObject?): Map<String, Map<String, List<ScheduleSlot>>> {
-        if (obj == null) return emptyMap()
-        return obj.mapValues { (_, carrierObj) ->
-            carrierObj.jsonObject.mapValues { (_, slotsEl) ->
-                slotsEl.jsonArray.map { sEl ->
-                    val s = sEl.jsonObject
-                    ScheduleSlot(
-                        flightNumber = s["fn"]?.jsonPrimitive?.content ?: "",
-                        dep = s["dep"]?.jsonPrimitive?.content ?: "08:30",
-                        arr = "",
-                        dayOffset = 0,
-                        aircraftCode = s["ac"]?.jsonPrimitive?.content ?: "A320",
-                        terminal = s["term"]?.jsonPrimitive?.content ?: "T1",
-                        gate = s["gate"]?.jsonPrimitive?.content ?: "B4",
-                        isReal = true
+    private fun readRealSchedules(
+        reader: StreamingJsonReader,
+        shortCache: ShortAsciiStringCache
+    ): Map<String, Map<String, List<ScheduleSlot>>> {
+        if (reader.nextNullIfPresent()) return emptyMap()
+        val out = LinkedHashMap<String, Map<String, List<ScheduleSlot>>>(32)
+        reader.beginObject()
+        var firstRoute = true
+        while (reader.hasNextObjectEntry(firstRoute)) {
+            firstRoute = false
+            val routeKey = reader.nextName()
+            val carriersMap = LinkedHashMap<String, List<ScheduleSlot>>(4)
+            reader.beginObject()
+            var firstCarrier = true
+            while (reader.hasNextObjectEntry(firstCarrier)) {
+                firstCarrier = false
+                val carrier = reader.nextNameInterned(shortCache)
+                val slots = ArrayList<ScheduleSlot>(4)
+                reader.beginArray()
+                var firstSlot = true
+                while (reader.hasNextArrayElement(firstSlot)) {
+                    firstSlot = false
+                    var fn = ""
+                    var dep = "08:30"
+                    var ac = "A320"
+                    var term = "T1"
+                    var gate = "B4"
+                    reader.beginObject()
+                    var firstField = true
+                    while (reader.hasNextObjectEntry(firstField)) {
+                        firstField = false
+                        when (reader.nextName()) {
+                            "fn" -> fn = reader.nextStringSafe()
+                            "dep" -> dep = reader.nextStringSafe()
+                            "ac" -> ac = reader.nextInternedStringSafe(shortCache)
+                            "term" -> term = reader.nextInternedStringSafe(shortCache)
+                            "gate" -> gate = reader.nextStringSafe()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    slots.add(
+                        ScheduleSlot(
+                            flightNumber = fn,
+                            dep = dep,
+                            arr = "",
+                            dayOffset = 0,
+                            aircraftCode = ac,
+                            terminal = term,
+                            gate = gate,
+                            isReal = true
+                        )
                     )
                 }
+                reader.endArray()
+                carriersMap[carrier] = slots
             }
+            reader.endObject()
+            out[routeKey] = carriersMap
         }
+        reader.endObject()
+        return out
     }
 
-    private fun parseWorldMap(raw: String): List<List<Pair<Double, Double>>> {
-        val arr = json.parseToJsonElement(raw).jsonArray
-        val result = ArrayList<List<Pair<Double, Double>>>(arr.size)
-        for (polyEl in arr) {
-            val ring = polyEl.jsonArray
-            val pts = ArrayList<Pair<Double, Double>>(ring.size)
-            for (ptEl in ring) {
-                val p = ptEl.jsonArray
-                if (p.size >= 2) {
-                    pts.add(p[0].jsonPrimitive.double to p[1].jsonPrimitive.double) // lon to lat
+    private fun parseWorldMapStream(): List<List<Pair<Double, Double>>> =
+        withStreamReader("data/world_map.json", bufferBytes = 32 * 1024) { reader ->
+            val result = ArrayList<List<Pair<Double, Double>>>(320)
+            reader.beginArray()
+            var firstPoly = true
+            while (reader.hasNextArrayElement(firstPoly)) {
+                firstPoly = false
+                val pts = ArrayList<Pair<Double, Double>>(32)
+                reader.beginArray()
+                var firstPt = true
+                while (reader.hasNextArrayElement(firstPt)) {
+                    firstPt = false
+                    reader.beginArray()
+                    if (reader.hasNextArrayElement(true)) {
+                        val lon = reader.nextDoubleSafe(0.0)
+                        if (reader.hasNextArrayElement(false)) {
+                            val lat = reader.nextDoubleSafe(0.0)
+                            pts.add(lon to lat)
+                            while (reader.hasNextArrayElement(false)) {
+                                reader.skipValue()
+                            }
+                        }
+                    }
+                    reader.endArray()
                 }
+                reader.endArray()
+                if (pts.size >= 3) result.add(pts)
             }
-            if (pts.size >= 3) result.add(pts)
+            reader.endArray()
+            result
         }
-        return result
+
+    private fun readCompactStringList(
+        reader: StreamingJsonReader,
+        shortCache: ShortAsciiStringCache,
+        fallbackPool: HashMap<String, String>?
+    ): List<String> {
+        if (reader.nextNullIfPresent()) return emptyList()
+        var first: String? = null
+        var list: ArrayList<String>? = null
+        reader.beginArray()
+        var isFirst = true
+        while (reader.hasNextArrayElement(isFirst)) {
+            isFirst = false
+            val s = reader.nextInternedStringSafe(shortCache, fallbackPool)
+            if (first == null) {
+                first = s
+            } else {
+                if (list == null) {
+                    list = ArrayList<String>(4).apply { add(first) }
+                }
+                list.add(s)
+            }
+        }
+        reader.endArray()
+        return when {
+            list != null -> list
+            first != null -> listOf(first)
+            else -> emptyList()
+        }
     }
 }

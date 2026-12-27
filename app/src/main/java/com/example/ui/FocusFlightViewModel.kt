@@ -97,6 +97,8 @@ data class DispatchUiState(
 
 data class FocusFlightUiState(
     val isLoadingDb: Boolean = true,
+    val isCoreReady: Boolean = false,
+    val isMapReady: Boolean = false,
     val db: AviationDatabase? = null,
     val activeTab: MainTab = MainTab.DISPATCH,
     val exploreSubView: ExploreSubView = ExploreSubView.HUB,
@@ -176,7 +178,8 @@ class FocusFlightViewModel(
         }
 
         viewModelScope.launch {
-            val db = aviationRepo.loadDatabase()
+            // Tier 1: Critical dispatch-essential data loaded in parallel via streaming parser
+            val coreDb = aviationRepo.loadCoreDatabase()
             var acc = profileStore.getAccount()
             val promptedNotif = activeFlightStore.hasPromptedNotificationPermission()
             val savedSnapshot = activeFlightStore.getSnapshot()
@@ -186,29 +189,32 @@ class FocusFlightViewModel(
             }
 
             var initialOriginIata = if (acc.locationLocked) acc.currentAirport else acc.homeBase
-            if (db.routes[initialOriginIata].isNullOrEmpty()) {
-                val curAp = db.airportByIata[initialOriginIata]
+            if (coreDb.routes[initialOriginIata].isNullOrEmpty()) {
+                val curAp = coreDb.airportByIata[initialOriginIata]
                 val nearest = curAp?.let {
-                    AviationEngine.findNearestDiversionAirports(db, it.lat, it.lon, emptySet(), limit = 1).firstOrNull()?.airport
+                    AviationEngine.findNearestDiversionAirports(coreDb, it.lat, it.lon, emptySet(), limit = 1).firstOrNull()?.airport
                 }
                 initialOriginIata = nearest?.iata ?: acc.homeBase
                 if (acc.locationLocked && initialOriginIata != acc.currentAirport) {
                     acc = profileStore.updateAccount { it.copy(currentAirport = initialOriginIata) }
                 }
             }
-            val orig = db.airportByIata[initialOriginIata] ?: db.airportByIata["TPE"] ?: db.airports.first()
+            val orig = coreDb.airportByIata[initialOriginIata] ?: coreDb.airportByIata["TPE"] ?: coreDb.airports.first()
             val defaultDestCode = if (orig.iata == "TPE") "NRT" else {
-                db.routes[orig.iata]?.keys
-                    ?.mapNotNull { db.airportByIata[it] }
+                coreDb.routes[orig.iata]?.keys
+                    ?.mapNotNull { coreDb.airportByIata[it] }
                     ?.maxByOrNull { it.hubScore }
                     ?.iata ?: "TPE"
             }
-            val dest = db.airportByIata[defaultDestCode] ?: db.airportByIata["NRT"]
+            val dest = coreDb.airportByIata[defaultDestCode] ?: coreDb.airportByIata["NRT"]
+            val mapAlreadyReady = aviationRepo.isMapReady
 
             _ui.update {
                 it.copy(
                     isLoadingDb = false,
-                    db = db,
+                    isCoreReady = true,
+                    isMapReady = mapAlreadyReady,
+                    db = coreDb,
                     account = acc,
                     activeFlight = restoredFlight ?: it.activeFlight,
                     hasPromptedNotificationPermission = promptedNotif,
@@ -225,12 +231,59 @@ class FocusFlightViewModel(
             if (restoredFlight != null && restoredFlight.arrivalRecordPending == null) {
                 startFlightTicker()
             }
+
+            // Tier 2: Deferred background map coastlines, navaids & published airways
+            if (!mapAlreadyReady) {
+                launch {
+                    val fullDb = aviationRepo.loadDeferredMapData(coreDb)
+                    applyDeferredMapData(fullDb)
+                }
+            }
         }
 
         if (FirebaseApp.getApps(appContext).isNotEmpty()) {
             val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
             if (currentUser != null && !currentUser.isAnonymous) {
                 onAuthenticatedSession(currentUser.uid, currentUser.email, currentUser.displayName, triggerSync = true)
+            }
+        }
+    }
+
+    private suspend fun applyDeferredMapData(fullDb: AviationDatabase) {
+        val snapshotLeg = _ui.value.dispatch.let { d ->
+            d.itineraries.getOrNull(d.selectedItineraryIndex)?.legs?.getOrNull(d.selectedLegIndex)
+        }
+        val precomputedCorridors = snapshotLeg?.let { leg ->
+            withContext(Dispatchers.Default) {
+                AviationEngine.planCorridors(fullDb, leg.origin, leg.dest)
+            }
+        }
+        _ui.update { st ->
+            val d = st.dispatch
+            val leg = d.itineraries.getOrNull(d.selectedItineraryIndex)?.legs?.getOrNull(d.selectedLegIndex)
+            if (leg != null) {
+                val upgradedCorridors = if (
+                    precomputedCorridors != null &&
+                    leg.origin.iata == snapshotLeg.origin.iata &&
+                    leg.dest.iata == snapshotLeg.dest.iata
+                ) {
+                    precomputedCorridors
+                } else {
+                    AviationEngine.planCorridors(fullDb, leg.origin, leg.dest)
+                }
+                val chosenCorrId = leg.selectedCorridorId?.takeIf { id ->
+                    upgradedCorridors.any { it.id == id }
+                } ?: upgradedCorridors.firstOrNull()?.id
+                st.copy(
+                    db = fullDb,
+                    isMapReady = true,
+                    dispatch = d.copy(
+                        corridors = upgradedCorridors,
+                        selectedCorridorId = chosenCorrId
+                    )
+                )
+            } else {
+                st.copy(db = fullDb, isMapReady = true)
             }
         }
     }
