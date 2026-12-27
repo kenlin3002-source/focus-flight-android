@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AviationRepository
 import com.example.data.OnboardingGeoCatalog
@@ -10,12 +11,18 @@ import com.example.i18n.Strings
 import androidx.compose.ui.graphics.Color
 import com.example.ui.components.Seat31FPeach
 import com.example.ui.components.Seat31FPeachLight
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -135,13 +142,24 @@ class OnboardingGeoCatalogTest {
         assertEquals("登機起飛", Strings.t(AppLang.ZH_HANT, "onboarding.step3.board", mapOf("seat" to "31F")))
         assertEquals("Board Seat 31F", Strings.t(AppLang.EN, "onboarding.step3.board", mapOf("seat" to "31F")))
 
-        // DataStore onboarding completion flag defaults to null/false and persists true
+        // DataStore onboarding completion flag defaults to null/false and persists true/false cleanly
         val context: Context = ApplicationProvider.getApplicationContext()
-        val store = ProfilePreferencesStore(context)
-        assertNull(store.getOnboardingCompletedOrNull())
-        assertFalse(store.isOnboardingCompleted())
-        store.setOnboardingCompleted(true)
-        assertEquals(true, store.getOnboardingCompletedOrNull())
-        assertTrue(store.isOnboardingCompleted())
+        val tempFile = File(context.cacheDir, "onboarding_test_${UUID.randomUUID()}.preferences_pb")
+        val dsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val isolatedDs = PreferenceDataStoreFactory.create(scope = dsScope) { tempFile }
+            val store = ProfilePreferencesStore(context, dataStoreOverride = isolatedDs)
+            assertNull(store.getOnboardingCompletedOrNull())
+            assertFalse(store.isOnboardingCompleted())
+            store.setOnboardingCompleted(true)
+            assertEquals(true, store.getOnboardingCompletedOrNull())
+            assertTrue(store.isOnboardingCompleted())
+            store.setOnboardingCompleted(false)
+            assertEquals(false, store.getOnboardingCompletedOrNull())
+            assertFalse(store.isOnboardingCompleted())
+        } finally {
+            dsScope.cancel()
+            tempFile.delete()
+        }
     }
 }

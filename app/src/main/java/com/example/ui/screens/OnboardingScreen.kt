@@ -1747,7 +1747,7 @@ private fun OnboardingDashedMoreChip(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(palette.tonalFill.copy(alpha = if (palette.isDark) 0.65f else 0.75f))
+            .background(palette.tonalFill.copy(alpha = palette.tonalFill.alpha * 0.7f))
             .drawBehind {
                 val strokePx = 1.dp.toPx()
                 val inset = strokePx / 2f

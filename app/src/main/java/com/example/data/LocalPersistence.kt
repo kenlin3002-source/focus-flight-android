@@ -179,7 +179,13 @@ abstract class FocusFlightDatabase : RoomDatabase() {
 
 private val Context.pilotDataStore: DataStore<Preferences> by preferencesDataStore(name = "focus_flight_profile_v2")
 
-class ProfilePreferencesStore(private val context: Context) {
+class ProfilePreferencesStore(
+    private val context: Context,
+    private val dataStoreOverride: DataStore<Preferences>? = null
+) {
+    private val dataStore: DataStore<Preferences>
+        get() = dataStoreOverride ?: context.pilotDataStore
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -188,7 +194,7 @@ class ProfilePreferencesStore(private val context: Context) {
     private val accountKey = stringPreferencesKey("pilot_account_json")
     private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
 
-    val accountFlow: Flow<PilotAccount> = context.pilotDataStore.data.map { prefs ->
+    val accountFlow: Flow<PilotAccount> = dataStore.data.map { prefs ->
         val raw = prefs[accountKey]
         if (raw.isNullOrBlank()) {
             PilotAccount()
@@ -197,37 +203,37 @@ class ProfilePreferencesStore(private val context: Context) {
         }
     }
 
-    val onboardingCompletedFlow: Flow<Boolean> = context.pilotDataStore.data.map { prefs ->
+    val onboardingCompletedFlow: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[onboardingCompletedKey] ?: false
     }
 
     suspend fun getAccount(): PilotAccount = accountFlow.first()
 
-    suspend fun hasSavedAccount(): Boolean = context.pilotDataStore.data.map { prefs ->
+    suspend fun hasSavedAccount(): Boolean = dataStore.data.map { prefs ->
         !prefs[accountKey].isNullOrBlank()
     }.first()
 
     suspend fun isOnboardingCompleted(): Boolean = onboardingCompletedFlow.first()
 
-    suspend fun getOnboardingCompletedOrNull(): Boolean? = context.pilotDataStore.data.map { prefs ->
+    suspend fun getOnboardingCompletedOrNull(): Boolean? = dataStore.data.map { prefs ->
         prefs[onboardingCompletedKey]
     }.first()
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
-        context.pilotDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[onboardingCompletedKey] = completed
         }
     }
 
     suspend fun saveAccount(account: PilotAccount) {
-        context.pilotDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[accountKey] = json.encodeToString(account)
         }
     }
 
     suspend fun updateAccount(transform: (PilotAccount) -> PilotAccount): PilotAccount {
         var updated = PilotAccount()
-        context.pilotDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val current = prefs[accountKey]?.let {
                 runCatching { json.decodeFromString<PilotAccount>(it) }.getOrNull()
             } ?: PilotAccount()
