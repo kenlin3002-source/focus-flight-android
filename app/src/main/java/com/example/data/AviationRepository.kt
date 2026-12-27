@@ -138,9 +138,10 @@ class AviationRepository(private val context: Context) {
     }
 
     private fun listBundledVisualAssets(): Pair<Set<String>, Set<String>> {
-        val aircraftFiles = runCatching {
-            context.assets.list("aircraft")?.map { it.lowercase() }?.toSet() ?: emptySet()
-        }.getOrDefault(emptySet())
+        val rawAircraftFiles = runCatching {
+            context.assets.list("aircraft")?.map { it.lowercase() } ?: emptyList()
+        }.getOrDefault(emptyList())
+        val aircraftFiles = resolvePreferredAircraftAssets(rawAircraftFiles)
 
         val logoFiles = runCatching {
             context.assets.list("logos")
@@ -150,6 +151,29 @@ class AviationRepository(private val context: Context) {
         }.getOrDefault(emptySet())
 
         return aircraftFiles to logoFiles
+    }
+
+    internal companion object {
+        /**
+         * Scans aircraft filenames (`.webp` / `.png`) and keeps `.webp` when both extensions
+         * exist for the same stem, enabling zero-code WebP migration and hot-swap assets.
+         */
+        fun resolvePreferredAircraftAssets(entries: Iterable<String>): Set<String> {
+            val preferredByStem = LinkedHashMap<String, String>()
+            for (raw in entries) {
+                val name = raw.trim().lowercase()
+                val isWebp = name.endsWith(".webp")
+                val isPng = name.endsWith(".png")
+                if (!isWebp && !isPng) continue
+                val stem = name.substringBeforeLast('.')
+                if (stem.isEmpty()) continue
+                val existing = preferredByStem[stem]
+                if (existing == null || (isWebp && !existing.endsWith(".webp"))) {
+                    preferredByStem[stem] = name
+                }
+            }
+            return preferredByStem.values.toSet()
+        }
     }
 
     private inline fun <T> withStreamReader(
@@ -408,8 +432,8 @@ class AviationRepository(private val context: Context) {
 
     private fun parseAircraftStream(): Pair<List<Aircraft>, Map<String, Aircraft>> =
         withStreamReader("data/aircraft.json", bufferBytes = 16 * 1024) { reader ->
-            val result = ArrayList<Aircraft>(32)
-            val byCode = HashMap<String, Aircraft>(64)
+            val result = ArrayList<Aircraft>(64)
+            val byCode = HashMap<String, Aircraft>(128)
 
             reader.beginArray()
             var firstRow = true
@@ -437,6 +461,11 @@ class AviationRepository(private val context: Context) {
                 var descentMin = 18
                 var climbDistKm = 150
                 var descentDistKm = 180
+                var operationRole = Aircraft.ROLE_COMMERCIAL
+                var minRunwaySize = 2
+                var serviceCeilingFt = 41000
+                var ferryRangeKm: Int? = null
+                var airRefuelCapable = false
 
                 reader.beginObject()
                 var firstKey = true
@@ -465,6 +494,11 @@ class AviationRepository(private val context: Context) {
                         "descentMin" -> descentMin = reader.nextIntSafe(18)
                         "climbDistKm" -> climbDistKm = reader.nextIntSafe(150)
                         "descentDistKm" -> descentDistKm = reader.nextIntSafe(180)
+                        "operationRole" -> operationRole = reader.nextStringSafe().trim().ifBlank { Aircraft.ROLE_COMMERCIAL }
+                        "minRunwaySize" -> minRunwaySize = reader.nextIntSafe(2).coerceIn(1, 3)
+                        "serviceCeilingFt" -> serviceCeilingFt = reader.nextIntSafe(41000)
+                        "ferryRangeKm" -> ferryRangeKm = if (reader.nextNullIfPresent()) null else reader.nextIntSafe(0).takeIf { it > 0 }
+                        "airRefuelCapable" -> airRefuelCapable = reader.nextBooleanSafe(false)
                         else -> reader.skipValue()
                     }
                 }
@@ -492,7 +526,12 @@ class AviationRepository(private val context: Context) {
                     climbMin = climbMin,
                     descentMin = descentMin,
                     climbDistKm = climbDistKm,
-                    descentDistKm = descentDistKm
+                    descentDistKm = descentDistKm,
+                    operationRole = operationRole,
+                    minRunwaySize = minRunwaySize,
+                    serviceCeilingFt = serviceCeilingFt,
+                    ferryRangeKm = ferryRangeKm,
+                    airRefuelCapable = airRefuelCapable
                 )
                 result.add(ac)
                 byCode[code] = ac
