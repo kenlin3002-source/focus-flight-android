@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +43,7 @@ import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -131,12 +133,8 @@ fun DispatchScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "dispatch_content") {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
         // 1. ROUTE & DURATION PICKER
+        item(key = "step1_route") {
         IosGlassCard {
             SectionHeader(
                 title = Strings.t(lang, "dispatch.step1.title"),
@@ -526,8 +524,10 @@ fun DispatchScreen(
                 }
             }
         }
+        }
 
         // 2. AIRLINE & SCHEDULE (COMMERCIAL) / PRIVATE CHARTER / AIR FORCE + LOW-KEY MODE DROPDOWN PILL
+        item(key = "step2_airline") {
         IosGlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1073,9 +1073,11 @@ fun DispatchScreen(
                 }
             }
         }
+        }
 
         // 3. AIRCRAFT HANGAR, VISUAL FLEET PICKER, FOCUS TAG & GOAL
         if (selectedAircraft != null && selectedLeg != null) {
+            item(key = "step3_aircraft") {
             val fleetList = when {
                 isAirForce -> d.militaryFleet.ifEmpty { d.availableAircraft }
                 isPrivate -> d.privateFleet.ifEmpty { d.availableAircraft }
@@ -1166,8 +1168,11 @@ fun DispatchScreen(
                                     modifier = Modifier.width(104.dp)
                                 ) {
                                     if (miniPng != null) {
+                                        val miniRequest = remember(context, miniPng) {
+                                            ImageRequest.Builder(context).data(miniPng).build()
+                                        }
                                         AsyncImage(
-                                            model = ImageRequest.Builder(LocalContext.current).data(miniPng).build(),
+                                            model = miniRequest,
                                             contentDescription = ac.name,
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxWidth().height(26.dp)
@@ -1244,30 +1249,18 @@ fun DispatchScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = d.focusGoal,
-                    onValueChange = { vm.updateFocusGoal(it) },
-                    label = { Text(Strings.t(lang, "dispatch.goal.label")) },
-                    placeholder = { Text(Strings.t(lang, "dispatch.goal.placeholder"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = palette.tonalFill,
-                        unfocusedContainerColor = palette.tonalFill,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dispatch_goal_input")
+                FocusGoalInputField(
+                    initialGoal = d.focusGoal,
+                    lang = lang,
+                    onCommitGoal = { vm.updateFocusGoal(it) }
                 )
+            }
             }
         }
 
         // 4. AIRWAY ROUTING, RADAR PREVIEW & CLEAN BLOCK TIME SUMMARY
         if (d.corridors.isNotEmpty() && selectedCorridor != null && selectedItin != null && selectedLeg != null) {
+            item(key = "step4_airway_radar") {
             val hdg = remember(selectedLeg) {
                 AviationEngine.initialBearingDeg(
                     selectedLeg.origin.lat, selectedLeg.origin.lon,
@@ -1508,8 +1501,7 @@ fun DispatchScreen(
                     leading = { PlaneVectorIcon(tint = palette.accentOnFill, size = 16.dp, rotationDeg = 45f) }
                 )
             }
-        }
-        }
+            }
         }
     }
 
@@ -1632,6 +1624,76 @@ fun DispatchScreen(
             }
         )
     }
+}
+
+@Composable
+private fun FocusGoalInputField(
+    initialGoal: String,
+    lang: AppLang,
+    onCommitGoal: (String) -> Unit
+) {
+    val palette = LocalLiquidPalette.current
+    var localGoal by remember { mutableStateOf(initialGoal) }
+    var lastSyncedGoal by remember { mutableStateOf(initialGoal) }
+    val latestOnCommit by rememberUpdatedState(onCommitGoal)
+
+    // Sync external resets (e.g. factory reset or post-flight clear) without clobbering active typing
+    LaunchedEffect(initialGoal) {
+        if (initialGoal != lastSyncedGoal) {
+            localGoal = initialGoal
+            lastSyncedGoal = initialGoal
+        }
+    }
+
+    // Debounce syncing local text to ViewModel so typing never recomposes the entire Dispatch screen
+    LaunchedEffect(localGoal) {
+        if (localGoal != lastSyncedGoal) {
+            delay(180L)
+            lastSyncedGoal = localGoal
+            latestOnCommit(localGoal)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (localGoal != lastSyncedGoal) {
+                lastSyncedGoal = localGoal
+                latestOnCommit(localGoal)
+            }
+        }
+    }
+
+    OutlinedTextField(
+        value = localGoal,
+        onValueChange = { localGoal = it.take(80) },
+        label = { Text(Strings.t(lang, "dispatch.goal.label")) },
+        placeholder = {
+            Text(
+                Strings.t(lang, "dispatch.goal.placeholder"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = palette.accent,
+            unfocusedBorderColor = Color.Transparent,
+            focusedContainerColor = palette.tonalFill,
+            unfocusedContainerColor = palette.tonalFill,
+            focusedTextColor = palette.textPrimary,
+            unfocusedTextColor = palette.textPrimary
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focusState ->
+                if (!focusState.isFocused && localGoal != lastSyncedGoal) {
+                    lastSyncedGoal = localGoal
+                    latestOnCommit(localGoal)
+                }
+            }
+            .testTag("dispatch_goal_input")
+    )
 }
 
 @Composable

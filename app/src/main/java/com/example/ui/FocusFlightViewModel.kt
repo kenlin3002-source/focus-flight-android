@@ -12,6 +12,7 @@ import com.example.timer.*
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -145,7 +147,9 @@ class FocusFlightViewModel(
     private val audioEngine: CabinAudioEngine,
     private val activeFlightStore: ActiveFlightSnapshotStore = ActiveFlightSnapshotStore(appContext),
     private val serviceController: FlightTimerServiceController = AndroidFlightTimerServiceController(appContext),
-    private val flightClock: FlightClock = SystemFlightClock(appContext)
+    private val flightClock: FlightClock = SystemFlightClock(appContext),
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val durationDebounceMs: Long = 80L
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(FocusFlightUiState())
@@ -153,6 +157,10 @@ class FocusFlightViewModel(
 
     private var flightTickerJob: Job? = null
     private var cloudObserveJob: Job? = null
+    private var featuredDestsJob: Job? = null
+    private var dispatchRouteJob: Job? = null
+    private val featuredDestsGen = AtomicLong(0L)
+    private val dispatchRouteGen = AtomicLong(0L)
     private var lastAnnouncedPhase: FlightPhase? = null
     private var lastAnnouncedWaypoint: String? = null
 
@@ -235,6 +243,34 @@ class FocusFlightViewModel(
             val dest = defaultDestCode?.let { coreDb.airportByIata[it] }
             val mapAlreadyReady = aviationRepo.isMapReady
 
+            val initialDispatch = withContext(computeDispatcher) {
+                val privateFleet = AviationEngine.getPrivateFleet(coreDb)
+                val militaryFleet = AviationEngine.getMilitaryFleet(coreDb)
+                val seed = _ui.value.dispatch.copy(
+                    origin = orig,
+                    dest = dest,
+                    privateFleet = privateFleet,
+                    militaryFleet = militaryFleet,
+                    selectedSeat = acc.defaultSeat,
+                    selectedTagId = acc.tags.firstOrNull()?.id ?: "focus"
+                )
+                val featured = computeFeaturedDestinations(
+                    db = coreDb,
+                    orig = orig,
+                    mode = seed.operationMode,
+                    durationTargetMin = seed.durationTargetMin,
+                    selectedAircraftCode = seed.selectedAircraftCode,
+                    privateFleet = privateFleet,
+                    militaryFleet = militaryFleet
+                )
+                val routed = if (dest != null) {
+                    applyComputedDispatchRoute(seed, computeDispatchRoute(coreDb, seed))
+                } else {
+                    seed
+                }
+                routed.copy(featuredDests = featured)
+            }
+
             _ui.update {
                 it.copy(
                     isLoadingDb = false,
@@ -245,18 +281,9 @@ class FocusFlightViewModel(
                     activeFlight = restoredFlight ?: it.activeFlight,
                     hasPromptedNotificationPermission = promptedNotif,
                     hasCompletedOnboarding = onboardingDone,
-                    dispatch = it.dispatch.copy(
-                        origin = orig,
-                        dest = dest,
-                        privateFleet = AviationEngine.getPrivateFleet(coreDb),
-                        militaryFleet = AviationEngine.getMilitaryFleet(coreDb),
-                        selectedSeat = acc.defaultSeat,
-                        selectedTagId = acc.tags.firstOrNull()?.id ?: "focus"
-                    )
+                    dispatch = initialDispatch
                 )
             }
-            refreshFeaturedDestinations()
-            recomputeDispatchRoute()
             if (restoredFlight != null &&
                 restoredFlight.arrivalRecordPending == null &&
                 restoredFlight.executionState != FlightExecutionState.READY_FOR_BOARDING_IDLE
@@ -656,144 +683,200 @@ class FocusFlightViewModel(
     fun setDurationTarget(minutes: Int) {
         val clamped = minutes.coerceIn(15, 1200)
         _ui.update { it.copy(dispatch = it.dispatch.copy(durationTargetMin = clamped)) }
-        refreshFeaturedDestinations()
+        refreshFeaturedDestinations(debounceMs = durationDebounceMs)
         if (_ui.value.dispatch.operationMode == OperationMode.AIR_FORCE &&
             _ui.value.dispatch.activeMissionType.isNotBlank()
         ) {
-            recomputeDispatchRoute()
+            recomputeDispatchRoute(debounceMs = durationDebounceMs)
         }
     }
 
-    private fun refreshFeaturedDestinations() {
-        val st = _ui.value
-        val db = st.db ?: return
-        val orig = st.dispatch.origin ?: return
-        val featured = when (st.dispatch.operationMode) {
-            OperationMode.CHARTER_PRIVATE -> {
-                val privateFleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
-                val activeAc = st.dispatch.selectedAircraftCode
-                    ?.let { code -> privateFleet.firstOrNull { it.code == code } }
-                    ?.takeIf { AviationEngine.isAircraftRunwayCompatible(it, orig) }
-                    ?: privateFleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
-                if (activeAc != null) {
-                    AviationEngine.featuredDestinationsPrivate(db, orig.iata, activeAc, st.dispatch.durationTargetMin, limit = 12)
-                } else emptyList()
+    private fun refreshFeaturedDestinations(debounceMs: Long = 0L) {
+        val gen = featuredDestsGen.incrementAndGet()
+        featuredDestsJob?.cancel()
+        featuredDestsJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
             }
-            OperationMode.AIR_FORCE -> {
-                val militaryFleet = st.dispatch.militaryFleet.ifEmpty { AviationEngine.getMilitaryFleet(db) }
-                val activeAc = st.dispatch.selectedAircraftCode
-                    ?.let { code -> militaryFleet.firstOrNull { it.code == code } }
-                    ?.takeIf { AviationEngine.isAircraftRunwayCompatible(it, orig) }
-                    ?: AviationEngine.recommendMilitaryAircraft(db, orig, orig)
-                    ?: militaryFleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
-                if (activeAc != null) {
-                    AviationEngine.featuredDestinationsMilitary(db, orig.iata, activeAc, st.dispatch.durationTargetMin, limit = 12)
-                } else emptyList()
+            if (featuredDestsGen.get() != gen) return@launch
+            val st = _ui.value
+            val db = st.db ?: return@launch
+            val d = st.dispatch
+            val orig = d.origin ?: return@launch
+            val mode = d.operationMode
+            val durationMin = d.durationTargetMin
+            val selectedAcCode = d.selectedAircraftCode
+            val privateFleetSnapshot = d.privateFleet
+            val militaryFleetSnapshot = d.militaryFleet
+
+            val featured = withContext(computeDispatcher) {
+                computeFeaturedDestinations(
+                    db = db,
+                    orig = orig,
+                    mode = mode,
+                    durationTargetMin = durationMin,
+                    selectedAircraftCode = selectedAcCode,
+                    privateFleet = privateFleetSnapshot,
+                    militaryFleet = militaryFleetSnapshot
+                )
             }
-            OperationMode.COMMERCIAL -> {
-                AviationEngine.featuredDestinations(db, orig.iata, st.dispatch.durationTargetMin, limit = 12)
+
+            if (featuredDestsGen.get() != gen) return@launch
+            _ui.update { cur ->
+                val cd = cur.dispatch
+                if (featuredDestsGen.get() != gen ||
+                    cd.origin?.iata != orig.iata ||
+                    cd.operationMode != mode ||
+                    cd.durationTargetMin != durationMin
+                ) {
+                    cur
+                } else {
+                    cur.copy(dispatch = cd.copy(featuredDests = featured))
+                }
             }
         }
-        _ui.update { it.copy(dispatch = it.dispatch.copy(featuredDests = featured)) }
     }
 
-    private fun recomputeDispatchRoute() {
-        val st = _ui.value
-        val db = st.db ?: return
-        val orig = st.dispatch.origin ?: return
-        val dest = st.dispatch.dest ?: return
+    private fun computeFeaturedDestinations(
+        db: AviationDatabase,
+        orig: Airport,
+        mode: OperationMode,
+        durationTargetMin: Int,
+        selectedAircraftCode: String?,
+        privateFleet: List<Aircraft>,
+        militaryFleet: List<Aircraft>
+    ): List<FeaturedDest> = when (mode) {
+        OperationMode.CHARTER_PRIVATE -> {
+            val fleet = privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val activeAc = selectedAircraftCode
+                ?.let { code -> fleet.firstOrNull { it.code == code } }
+                ?.takeIf { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+                ?: fleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+            if (activeAc != null) {
+                AviationEngine.featuredDestinationsPrivate(db, orig.iata, activeAc, durationTargetMin, limit = 12)
+            } else emptyList()
+        }
+        OperationMode.AIR_FORCE -> {
+            val fleet = militaryFleet.ifEmpty { AviationEngine.getMilitaryFleet(db) }
+            val activeAc = selectedAircraftCode
+                ?.let { code -> fleet.firstOrNull { it.code == code } }
+                ?.takeIf { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+                ?: AviationEngine.recommendMilitaryAircraft(db, orig, orig)
+                ?: fleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+            if (activeAc != null) {
+                AviationEngine.featuredDestinationsMilitary(db, orig.iata, activeAc, durationTargetMin, limit = 12)
+            } else emptyList()
+        }
+        OperationMode.COMMERCIAL -> {
+            AviationEngine.featuredDestinations(db, orig.iata, durationTargetMin, limit = 12)
+        }
+    }
 
-        if (st.dispatch.operationMode == OperationMode.AIR_FORCE) {
-            val militaryFleet = st.dispatch.militaryFleet.ifEmpty { AviationEngine.getMilitaryFleet(db) }
-            val pinnedCode = if (st.dispatch.militaryAircraftPinned) st.dispatch.selectedAircraftCode else null
-            val missionType = st.dispatch.activeMissionType
+    private data class ComputedDispatchRoute(
+        val destOverride: Airport? = null,
+        val itineraries: List<Itinerary> = emptyList(),
+        val selectedItineraryIndex: Int = 0,
+        val selectedLegIndex: Int = 0,
+        val selectedCarrierCode: String? = null,
+        val schedules: List<ScheduleSlot> = emptyList(),
+        val selectedScheduleIndex: Int = 0,
+        val availableAircraft: List<Aircraft> = emptyList(),
+        val privateFleet: List<Aircraft>? = null,
+        val privateAircraftPinned: Boolean? = null,
+        val militaryFleet: List<Aircraft>? = null,
+        val militaryAircraftPinned: Boolean? = null,
+        val selectedAircraftCode: String? = null,
+        val corridors: List<AirwayCorridor> = emptyList(),
+        val selectedCorridorId: String? = null
+    )
+
+    private fun applyComputedDispatchRoute(
+        current: DispatchUiState,
+        computed: ComputedDispatchRoute
+    ): DispatchUiState = current.copy(
+        dest = computed.destOverride ?: current.dest,
+        itineraries = computed.itineraries,
+        selectedItineraryIndex = computed.selectedItineraryIndex,
+        selectedLegIndex = computed.selectedLegIndex,
+        selectedCarrierCode = computed.selectedCarrierCode,
+        schedules = computed.schedules,
+        selectedScheduleIndex = computed.selectedScheduleIndex,
+        availableAircraft = computed.availableAircraft,
+        privateFleet = computed.privateFleet ?: current.privateFleet,
+        privateAircraftPinned = computed.privateAircraftPinned ?: current.privateAircraftPinned,
+        militaryFleet = computed.militaryFleet ?: current.militaryFleet,
+        militaryAircraftPinned = computed.militaryAircraftPinned ?: current.militaryAircraftPinned,
+        selectedAircraftCode = computed.selectedAircraftCode,
+        corridors = computed.corridors,
+        selectedCorridorId = computed.selectedCorridorId
+    )
+
+    private fun computeDispatchRoute(
+        db: AviationDatabase,
+        d: DispatchUiState
+    ): ComputedDispatchRoute {
+        val orig = d.origin ?: return ComputedDispatchRoute()
+        val dest = d.dest ?: return ComputedDispatchRoute()
+
+        if (d.operationMode == OperationMode.AIR_FORCE) {
+            val militaryFleet = d.militaryFleet.ifEmpty { AviationEngine.getMilitaryFleet(db) }
+            val pinnedCode = if (d.militaryAircraftPinned) d.selectedAircraftCode else null
+            val missionType = d.activeMissionType
             if (missionType.isNotBlank()) {
                 val chosenAc = AviationEngine.recommendMilitaryAircraft(db, orig, orig, preferredCode = pinnedCode)
-                val keptPinned = st.dispatch.militaryAircraftPinned && chosenAc?.code == pinnedCode
+                val keptPinned = d.militaryAircraftPinned && chosenAc?.code == pinnedCode
                 if (chosenAc == null) {
-                    _ui.update {
-                        it.copy(
-                            dispatch = it.dispatch.copy(
-                                itineraries = emptyList(),
-                                selectedItineraryIndex = 0,
-                                selectedLegIndex = 0,
-                                selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
-                                schedules = emptyList(),
-                                availableAircraft = militaryFleet,
-                                militaryFleet = militaryFleet,
-                                militaryAircraftPinned = false,
-                                selectedAircraftCode = null,
-                                corridors = emptyList(),
-                                selectedCorridorId = null
-                            )
-                        )
-                    }
-                    return
+                    return ComputedDispatchRoute(
+                        selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
+                        availableAircraft = militaryFleet,
+                        militaryFleet = militaryFleet,
+                        militaryAircraftPinned = false
+                    )
                 }
                 val missionCorr = AviationEngine.buildMilitaryMissionCorridor(
                     origin = orig,
                     missionType = missionType,
-                    targetMinutes = st.dispatch.durationTargetMin,
+                    targetMinutes = d.durationTargetMin,
                     aircraft = chosenAc
                 )
                 val itin = AviationEngine.planMilitaryMissionItinerary(
                     origin = orig,
                     aircraft = chosenAc,
                     missionType = missionType,
-                    targetMinutes = st.dispatch.durationTargetMin,
-                    preferAar = st.dispatch.preferAar
+                    targetMinutes = d.durationTargetMin,
+                    preferAar = d.preferAar
                 )
                 val schedules = itin.legs.firstOrNull()?.selectedSchedule?.let { listOf(it) } ?: emptyList()
-                _ui.update {
-                    it.copy(
-                        dispatch = it.dispatch.copy(
-                            dest = orig,
-                            itineraries = listOf(itin),
-                            selectedItineraryIndex = 0,
-                            selectedLegIndex = 0,
-                            selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
-                            schedules = schedules,
-                            selectedScheduleIndex = 0,
-                            availableAircraft = militaryFleet,
-                            militaryFleet = militaryFleet,
-                            militaryAircraftPinned = keptPinned,
-                            selectedAircraftCode = chosenAc.code,
-                            corridors = listOf(missionCorr),
-                            selectedCorridorId = missionCorr.id
-                        )
-                    )
-                }
-                return
+                return ComputedDispatchRoute(
+                    destOverride = orig,
+                    itineraries = listOf(itin),
+                    selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
+                    schedules = schedules,
+                    availableAircraft = militaryFleet,
+                    militaryFleet = militaryFleet,
+                    militaryAircraftPinned = keptPinned,
+                    selectedAircraftCode = chosenAc.code,
+                    corridors = listOf(missionCorr),
+                    selectedCorridorId = missionCorr.id
+                )
             }
 
             val chosenAc = AviationEngine.recommendMilitaryAircraft(db, orig, dest, preferredCode = pinnedCode)
-            val keptPinned = st.dispatch.militaryAircraftPinned && chosenAc?.code == pinnedCode
+            val keptPinned = d.militaryAircraftPinned && chosenAc?.code == pinnedCode
             if (chosenAc == null) {
-                _ui.update {
-                    it.copy(
-                        dispatch = it.dispatch.copy(
-                            itineraries = emptyList(),
-                            selectedItineraryIndex = 0,
-                            selectedLegIndex = 0,
-                            selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
-                            schedules = emptyList(),
-                            availableAircraft = militaryFleet,
-                            militaryFleet = militaryFleet,
-                            militaryAircraftPinned = false,
-                            selectedAircraftCode = null,
-                            corridors = emptyList(),
-                            selectedCorridorId = null
-                        )
-                    )
-                }
-                return
+                return ComputedDispatchRoute(
+                    selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
+                    availableAircraft = militaryFleet,
+                    militaryFleet = militaryFleet,
+                    militaryAircraftPinned = false
+                )
             }
             val itin = AviationEngine.planMilitaryItinerary(
                 db = db,
                 origin = orig,
                 dest = dest,
                 aircraft = chosenAc,
-                preferAar = st.dispatch.preferAar
+                preferAar = d.preferAar
             )
             val firstLeg = itin?.legs?.firstOrNull()
             val corridors = if (firstLeg != null) {
@@ -806,52 +889,31 @@ class FocusFlightViewModel(
             val corrId = firstLeg?.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
                 ?: corridors.firstOrNull()?.id
             val schedules = firstLeg?.selectedSchedule?.let { listOf(it) } ?: emptyList()
-
-            _ui.update {
-                it.copy(
-                    dispatch = it.dispatch.copy(
-                        itineraries = listOfNotNull(itin),
-                        selectedItineraryIndex = 0,
-                        selectedLegIndex = 0,
-                        selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
-                        schedules = schedules,
-                        selectedScheduleIndex = 0,
-                        availableAircraft = militaryFleet,
-                        militaryFleet = militaryFleet,
-                        militaryAircraftPinned = keptPinned,
-                        selectedAircraftCode = chosenAc.code,
-                        corridors = corridors,
-                        selectedCorridorId = corrId
-                    )
-                )
-            }
-            return
+            return ComputedDispatchRoute(
+                itineraries = listOfNotNull(itin),
+                selectedCarrierCode = AviationEngine.AIR_FORCE_IATA,
+                schedules = schedules,
+                availableAircraft = militaryFleet,
+                militaryFleet = militaryFleet,
+                militaryAircraftPinned = keptPinned,
+                selectedAircraftCode = chosenAc.code,
+                corridors = corridors,
+                selectedCorridorId = corrId
+            )
         }
 
-        if (st.dispatch.operationMode == OperationMode.CHARTER_PRIVATE) {
-            val privateFleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
-            val pinnedCode = if (st.dispatch.privateAircraftPinned) st.dispatch.selectedAircraftCode else null
+        if (d.operationMode == OperationMode.CHARTER_PRIVATE) {
+            val privateFleet = d.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val pinnedCode = if (d.privateAircraftPinned) d.selectedAircraftCode else null
             val chosenAc = AviationEngine.recommendPrivateAircraft(db, orig, dest, preferredCode = pinnedCode)
-            val keptPinned = st.dispatch.privateAircraftPinned && chosenAc?.code == pinnedCode
+            val keptPinned = d.privateAircraftPinned && chosenAc?.code == pinnedCode
             if (chosenAc == null) {
-                _ui.update {
-                    it.copy(
-                        dispatch = it.dispatch.copy(
-                            itineraries = emptyList(),
-                            selectedItineraryIndex = 0,
-                            selectedLegIndex = 0,
-                            selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
-                            schedules = emptyList(),
-                            availableAircraft = privateFleet,
-                            privateFleet = privateFleet,
-                            privateAircraftPinned = false,
-                            selectedAircraftCode = null,
-                            corridors = emptyList(),
-                            selectedCorridorId = null
-                        )
-                    )
-                }
-                return
+                return ComputedDispatchRoute(
+                    selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                    availableAircraft = privateFleet,
+                    privateFleet = privateFleet,
+                    privateAircraftPinned = false
+                )
             }
             val itin = AviationEngine.planPrivateCharterItinerary(db, orig, dest, chosenAc)
             val firstLeg = itin?.legs?.firstOrNull()
@@ -861,52 +923,103 @@ class FocusFlightViewModel(
             val corrId = firstLeg?.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
                 ?: corridors.firstOrNull()?.id
             val schedules = firstLeg?.selectedSchedule?.let { listOf(it) } ?: emptyList()
-
-            _ui.update {
-                it.copy(
-                    dispatch = it.dispatch.copy(
-                        itineraries = listOfNotNull(itin),
-                        selectedItineraryIndex = 0,
-                        selectedLegIndex = 0,
-                        selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
-                        schedules = schedules,
-                        selectedScheduleIndex = 0,
-                        availableAircraft = privateFleet,
-                        privateFleet = privateFleet,
-                        privateAircraftPinned = keptPinned,
-                        selectedAircraftCode = chosenAc.code,
-                        corridors = corridors,
-                        selectedCorridorId = corrId
-                    )
-                )
-            }
-            return
+            return ComputedDispatchRoute(
+                itineraries = listOfNotNull(itin),
+                selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                schedules = schedules,
+                availableAircraft = privateFleet,
+                privateFleet = privateFleet,
+                privateAircraftPinned = keptPinned,
+                selectedAircraftCode = chosenAc.code,
+                corridors = corridors,
+                selectedCorridorId = corrId
+            )
         }
 
         val itins = AviationEngine.findItineraries(db, orig.iata, dest.iata)
         val chosenItin = itins.firstOrNull()
         val leg = chosenItin?.legs?.firstOrNull()
-
         if (chosenItin == null || leg == null) {
-            _ui.update {
-                it.copy(
-                    dispatch = it.dispatch.copy(
-                        itineraries = emptyList(),
-                        selectedItineraryIndex = 0,
-                        selectedLegIndex = 0,
-                        selectedCarrierCode = null,
-                        schedules = emptyList(),
-                        availableAircraft = emptyList(),
-                        selectedAircraftCode = null,
-                        corridors = emptyList(),
-                        selectedCorridorId = null
-                    )
-                )
-            }
-            return
+            return ComputedDispatchRoute()
         }
 
-        applyLegSelection(itins, 0, 0, leg.selectedCarrier)
+        val carrierCode = leg.selectedCarrier
+        val savedCruiseKmh = leg.selectedAircraftCode?.let { db.aircraftByCode[it]?.cruiseKmh } ?: 820
+        val initialCorridors = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = savedCruiseKmh)
+        val initialCorrId = leg.selectedCorridorId?.takeIf { id -> initialCorridors.any { it.id == id } }
+            ?: initialCorridors.firstOrNull()?.id
+        val initialCorr = initialCorridors.firstOrNull { it.id == initialCorrId }
+
+        val schedules = AviationEngine.getSchedulesForRoute(db, carrierCode, leg.origin, leg.dest, leg.blockMin)
+        val savedSchedIdx = leg.selectedSchedule?.let { saved ->
+            schedules.indexOfFirst { it.flightNumber == saved.flightNumber && it.dep == saved.dep }
+        }?.takeIf { it >= 0 } ?: 0
+        val chosenSched = schedules.getOrNull(savedSchedIdx)
+        val fleet = AviationEngine.getAircraftForCarrierAndRoute(
+            db, carrierCode, leg.origin, leg.dest,
+            routeDistanceKm = initialCorr?.totalKm?.toDouble()
+        )
+        val defaultAc = leg.selectedAircraftCode?.takeIf { code -> fleet.any { it.code == code } }
+            ?: chosenSched?.aircraftCode?.takeIf { code -> fleet.any { it.code == code } }
+            ?: fleet.firstOrNull()?.code
+        val resolvedCruiseKmh = defaultAc?.let { code -> fleet.firstOrNull { it.code == code }?.cruiseKmh } ?: 820
+        val corridors = if (resolvedCruiseKmh != savedCruiseKmh) {
+            AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = resolvedCruiseKmh)
+        } else initialCorridors
+        val chosenCorrId = initialCorrId?.takeIf { id -> corridors.any { it.id == id } }
+            ?: corridors.firstOrNull()?.id
+
+        return ComputedDispatchRoute(
+            itineraries = itins,
+            selectedItineraryIndex = 0,
+            selectedLegIndex = 0,
+            selectedCarrierCode = carrierCode,
+            schedules = schedules,
+            selectedScheduleIndex = savedSchedIdx,
+            availableAircraft = fleet,
+            selectedAircraftCode = defaultAc,
+            corridors = corridors,
+            selectedCorridorId = chosenCorrId
+        )
+    }
+
+    private fun recomputeDispatchRoute(debounceMs: Long = 0L) {
+        val gen = dispatchRouteGen.incrementAndGet()
+        dispatchRouteJob?.cancel()
+        dispatchRouteJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            if (dispatchRouteGen.get() != gen) return@launch
+            val st = _ui.value
+            val db = st.db ?: return@launch
+            val snapshot = st.dispatch
+            val orig = snapshot.origin ?: return@launch
+            val dest = snapshot.dest ?: return@launch
+
+            val computed = withContext(computeDispatcher) {
+                computeDispatchRoute(db, snapshot)
+            }
+
+            if (dispatchRouteGen.get() != gen) return@launch
+            _ui.update { cur ->
+                val cd = cur.dispatch
+                val durationMatches = snapshot.activeMissionType.isBlank() ||
+                    cd.durationTargetMin == snapshot.durationTargetMin
+                if (dispatchRouteGen.get() != gen ||
+                    cd.origin?.iata != orig.iata ||
+                    cd.dest?.iata != dest.iata ||
+                    cd.operationMode != snapshot.operationMode ||
+                    cd.activeMissionType != snapshot.activeMissionType ||
+                    cd.preferAar != snapshot.preferAar ||
+                    !durationMatches
+                ) {
+                    cur
+                } else {
+                    cur.copy(dispatch = applyComputedDispatchRoute(cd, computed))
+                }
+            }
+        }
     }
 
     fun selectItinerary(index: Int) {
@@ -3763,6 +3876,8 @@ class FocusFlightViewModel(
         FlightTimerCoordinator.isViewModelActive.set(false)
         flightTickerJob?.cancel()
         cloudObserveJob?.cancel()
+        featuredDestsJob?.cancel()
+        dispatchRouteJob?.cancel()
         audioEngine.release()
     }
 

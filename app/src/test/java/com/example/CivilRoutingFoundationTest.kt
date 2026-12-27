@@ -396,6 +396,11 @@ class CivilRoutingFoundationTest {
 
             // One-tap switch to nearest commercial hub changes departure only, never homeBase
             vm.switchDepartureToNearestHub()
+            val switchDeadline = System.currentTimeMillis() + 5_000L
+            while (vm.ui.value.dispatch.itineraries.isEmpty() && System.currentTimeMillis() < switchDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
             shadowOf(Looper.getMainLooper()).idle()
             val switchedOrigin = vm.ui.value.dispatch.origin
             assertNotNull(switchedOrigin)
