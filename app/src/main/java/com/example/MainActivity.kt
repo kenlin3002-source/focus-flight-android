@@ -94,7 +94,10 @@ import com.example.ui.screens.LogbookScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.DeveloperAboutCard
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -162,19 +165,27 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
         }
 
         var pendingImportReplace by remember { mutableStateOf(false) }
+        val coroutineScope = rememberCoroutineScope()
+        val latestLang by rememberUpdatedState(ui.lang)
 
         val exportLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("application/json")
         ) { uri ->
             if (uri != null) {
-                runCatching {
-                    val payload = vm.buildExportBackupJson()
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(payload.toByteArray(Charsets.UTF_8))
+                coroutineScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val payload = vm.buildExportBackupJson()
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(payload.toByteArray(Charsets.UTF_8))
+                            } ?: error("Cannot open output stream")
+                        }
                     }
-                    vm.showToast(if (ui.lang == AppLang.EN) "Backup exported" else "已匯出備份")
-                }.onFailure {
-                    vm.showToast(if (ui.lang == AppLang.EN) "Export failed" else "匯出失敗")
+                    if (result.isSuccess) {
+                        vm.showToast(if (latestLang == AppLang.EN) "Backup exported" else "已匯出備份")
+                    } else {
+                        vm.showToast(if (latestLang == AppLang.EN) "Export failed" else "匯出失敗")
+                    }
                 }
             }
         }
@@ -183,13 +194,22 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
             if (uri != null) {
-                runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    if (!raw.isNullOrBlank()) {
-                        vm.importBackupJson(raw, replaceAll = pendingImportReplace)
+                val replaceAll = pendingImportReplace
+                coroutineScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)
+                                ?.bufferedReader(Charsets.UTF_8)
+                                ?.use { it.readText() }
+                        }
                     }
-                }.onFailure {
-                    vm.showToast(if (ui.lang == AppLang.EN) "Could not read file" else "無法讀取檔案")
+                    result.onSuccess { raw ->
+                        if (!raw.isNullOrBlank()) {
+                            vm.importBackupJson(raw, replaceAll = replaceAll)
+                        }
+                    }.onFailure {
+                        vm.showToast(if (latestLang == AppLang.EN) "Could not read file" else "無法讀取檔案")
+                    }
                 }
             }
         }
@@ -258,18 +278,39 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                         val density = LocalDensity.current
                         val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                         var topBarHeightPx by remember { mutableFloatStateOf(0f) }
-                        var topBarOffsetPx by remember { mutableFloatStateOf(0f) }
+                        val tabScrollOffsets = remember { mutableStateMapOf<String, Float>() }
+                        val scrollScopeKey = if (ui.isFlying) {
+                            "FLYING"
+                        } else if (ui.activeTab == MainTab.EXPLORE) {
+                            "EXPLORE_${ui.exploreSubView.name}"
+                        } else {
+                            ui.activeTab.name
+                        }
+                        val latestScrollScopeKey by rememberUpdatedState(scrollScopeKey)
+                        val latestIsFlying by rememberUpdatedState(ui.isFlying)
                         val latestShowLaunchSplash by rememberUpdatedState(showLaunchSplash)
                         val topBarHeightDp = remember(topBarHeightPx, statusBarTopDp, density) {
                             if (topBarHeightPx > 0f) with(density) { topBarHeightPx.toDp() }
                             else statusBarTopDp + 52.dp
                         }
                         val topBarInteractive by remember {
-                            derivedStateOf { isTopBarInteractive(topBarOffsetPx, topBarHeightPx) }
+                            derivedStateOf {
+                                val offsetPx = computePinnedTopBarOffsetPx(
+                                    contentScrollPx = tabScrollOffsets[latestScrollScopeKey] ?: 0f,
+                                    topBarHeightPx = topBarHeightPx
+                                )
+                                isTopBarInteractive(offsetPx, topBarHeightPx)
+                            }
                         }
 
-                        LaunchedEffect(ui.activeTab, ui.isFlying, ui.exploreSubView) {
-                            topBarOffsetPx = 0f
+                        // Reset scroll offset for transient subviews or cockpit mode,
+                        // while preserving each main Keep-Alive tab's true scroll depth.
+                        LaunchedEffect(ui.isFlying, ui.exploreSubView) {
+                            if (ui.isFlying) {
+                                tabScrollOffsets["FLYING"] = 0f
+                            } else if (ui.exploreSubView != com.example.ui.ExploreSubView.HUB) {
+                                tabScrollOffsets["EXPLORE_${ui.exploreSubView.name}"] = 0f
+                            }
                         }
 
                         val topBarNestedScrollConnection = remember {
@@ -279,12 +320,17 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     available: Offset,
                                     source: NestedScrollSource
                                 ): Offset {
-                                    if (!latestShowLaunchSplash && consumed.y != 0f && topBarHeightPx > 0f) {
-                                        topBarOffsetPx = computeNextTopBarOffsetPx(
-                                            currentOffsetPx = topBarOffsetPx,
+                                    if (!latestShowLaunchSplash && !latestIsFlying && topBarHeightPx > 0f && (consumed.y != 0f || available.y > 0f)) {
+                                        val key = latestScrollScopeKey
+                                        val cur = tabScrollOffsets[key] ?: 0f
+                                        val next = computeNextContentScrollPx(
+                                            currentScrollPx = cur,
                                             consumedDeltaY = consumed.y,
-                                            topBarHeightPx = topBarHeightPx
+                                            availableDeltaY = available.y
                                         )
+                                        if (next != cur) {
+                                            tabScrollOffsets[key] = next
+                                        }
                                     }
                                     return Offset.Zero
                                 }
@@ -335,20 +381,33 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                                 visitedTabs.forEach { tab ->
                                                     key(tab) {
                                                         val isActive = tab == ui.activeTab
-                                                        val tabAlpha by animateFloatAsState(
+                                                        val latestIsActive = rememberUpdatedState(isActive)
+                                                        val tabAlphaState = animateFloatAsState(
                                                             targetValue = if (isActive) 1f else 0f,
                                                             animationSpec = tween(durationMillis = 160),
                                                             label = "keepAliveTabAlpha_${tab.name}"
                                                         )
+                                                        val isVisible by remember {
+                                                            derivedStateOf {
+                                                                latestIsActive.value || tabAlphaState.value > 0.001f
+                                                            }
+                                                        }
+                                                        val frozenUi = remember { mutableStateOf(ui) }
+                                                        if (isVisible) {
+                                                            frozenUi.value = ui
+                                                        }
+                                                        val tabUi = frozenUi.value
                                                         Box(
                                                             modifier = Modifier
                                                                 .fillMaxSize()
                                                                 .zIndex(if (isActive) 1f else -1f)
-                                                                .graphicsLayer { alpha = tabAlpha }
+                                                                .graphicsLayer { alpha = tabAlphaState.value }
                                                                 .layout { measurable, constraints ->
-                                                                    val placeable = measurable.measure(constraints)
-                                                                    layout(placeable.width, placeable.height) {
-                                                                        if (isActive || tabAlpha > 0f) {
+                                                                    if (!isVisible) {
+                                                                        layout(0, 0) {}
+                                                                    } else {
+                                                                        val placeable = measurable.measure(constraints)
+                                                                        layout(placeable.width, placeable.height) {
                                                                             placeable.placeRelative(0, 0)
                                                                         }
                                                                     }
@@ -373,19 +432,19 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                                         ) {
                                                             when (tab) {
                                                                 MainTab.DISPATCH -> DispatchScreen(
-                                                                    ui = ui,
+                                                                    ui = tabUi,
                                                                     vm = vm,
                                                                     isActiveTab = isActive,
                                                                     modifier = constrainedModifier
                                                                 )
                                                                 MainTab.LOGBOOK -> LogbookScreen(
-                                                                    ui = ui,
+                                                                    ui = tabUi,
                                                                     vm = vm,
                                                                     isActiveTab = isActive,
                                                                     modifier = constrainedModifier
                                                                 )
                                                                 MainTab.EXPLORE -> ExploreHubScreen(
-                                                                    ui = ui,
+                                                                    ui = tabUi,
                                                                     vm = vm,
                                                                     onExportJsonClick = {
                                                                         val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
@@ -420,8 +479,12 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     .fillMaxWidth()
                                     .height(statusBarTopDp + 16.dp)
                                     .graphicsLayer {
+                                        val offsetPx = computePinnedTopBarOffsetPx(
+                                            contentScrollPx = tabScrollOffsets[latestScrollScopeKey] ?: 0f,
+                                            topBarHeightPx = topBarHeightPx
+                                        )
                                         alpha = if (topBarHeightPx > 0f) {
-                                            (-topBarOffsetPx / topBarHeightPx).coerceIn(0f, 1f)
+                                            (-offsetPx / topBarHeightPx).coerceIn(0f, 1f)
                                         } else {
                                             0f
                                         }
@@ -457,16 +520,16 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     .align(Alignment.TopCenter)
                                     .onSizeChanged { size ->
                                         if (size.height > 0) {
-                                            val newHeight = size.height.toFloat()
-                                            topBarHeightPx = newHeight
-                                            if (topBarOffsetPx < -newHeight) {
-                                                topBarOffsetPx = -newHeight
-                                            }
+                                            topBarHeightPx = size.height.toFloat()
                                         }
                                     }
                                     .graphicsLayer {
-                                        translationY = topBarOffsetPx
-                                        alpha = computeTopBarCollapseAlpha(topBarOffsetPx, topBarHeightPx)
+                                        val offsetPx = computePinnedTopBarOffsetPx(
+                                            contentScrollPx = tabScrollOffsets[latestScrollScopeKey] ?: 0f,
+                                            topBarHeightPx = topBarHeightPx
+                                        )
+                                        translationY = offsetPx
+                                        alpha = computeTopBarCollapseAlpha(offsetPx, topBarHeightPx)
                                     }
                             )
                         }
@@ -939,6 +1002,25 @@ internal fun IosLiquidFloatingTabBar(
 
 private fun formatUtcNow(): String =
     DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
+
+internal fun computeNextContentScrollPx(
+    currentScrollPx: Float,
+    consumedDeltaY: Float,
+    availableDeltaY: Float
+): Float {
+    // Positive availableDeltaY means the scrollable container already hit the very top (overscroll),
+    // so snap tracked scroll depth cleanly back to 0 so the header always reveals at top.
+    if (availableDeltaY > 0f) return 0f
+    return (currentScrollPx - consumedDeltaY).coerceAtLeast(0f)
+}
+
+internal fun computePinnedTopBarOffsetPx(
+    contentScrollPx: Float,
+    topBarHeightPx: Float
+): Float {
+    if (topBarHeightPx <= 0f) return 0f
+    return (-contentScrollPx).coerceIn(-topBarHeightPx, 0f)
+}
 
 internal fun computeNextTopBarOffsetPx(
     currentOffsetPx: Float,

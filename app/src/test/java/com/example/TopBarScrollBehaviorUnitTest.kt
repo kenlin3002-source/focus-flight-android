@@ -37,4 +37,28 @@ class TopBarScrollBehaviorUnitTest {
         assertFalse(isTopBarInteractive(-100f, height))
         assertTrue(isTopBarInteractive(-100f, 0f))
     }
+
+    @Test
+    fun pinnedTopBarStaysHiddenWhenScrollingUpMidPageAndRevealsOnlyNearTop() {
+        val height = 100f
+        // Scroll down 500px -> header fully hidden
+        var scroll = computeNextContentScrollPx(0f, consumedDeltaY = -500f, availableDeltaY = 0f)
+        assertEquals(500f, scroll, 0.001f)
+        assertEquals(-100f, computePinnedTopBarOffsetPx(scroll, height), 0.001f)
+
+        // Scroll back up 250px (still 250px below top) -> header MUST remain fully hidden
+        scroll = computeNextContentScrollPx(scroll, consumedDeltaY = 250f, availableDeltaY = 0f)
+        assertEquals(250f, scroll, 0.001f)
+        assertEquals(-100f, computePinnedTopBarOffsetPx(scroll, height), 0.001f)
+
+        // Scroll back up another 210px (40px from top) -> header reveals smoothly
+        scroll = computeNextContentScrollPx(scroll, consumedDeltaY = 210f, availableDeltaY = 0f)
+        assertEquals(40f, scroll, 0.001f)
+        assertEquals(-40f, computePinnedTopBarOffsetPx(scroll, height), 0.001f)
+
+        // Hit top overscroll -> snaps cleanly to 0 (fully visible)
+        scroll = computeNextContentScrollPx(scroll, consumedDeltaY = 10f, availableDeltaY = 15f)
+        assertEquals(0f, scroll, 0.001f)
+        assertEquals(0f, computePinnedTopBarOffsetPx(scroll, height), 0.001f)
+    }
 }
