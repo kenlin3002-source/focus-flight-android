@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -59,6 +60,7 @@ fun DispatchScreen(
     var searchMode by remember { mutableStateOf<String?>(null) }
     var showResetLocConfirm by remember { mutableStateOf(false) }
     var showNotifRationale by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -67,25 +69,39 @@ fun DispatchScreen(
         vm.boardAndDepart()
     }
 
+    val isPrivate = d.operationMode == OperationMode.CHARTER_PRIVATE
     val selectedItin = d.itineraries.getOrNull(d.selectedItineraryIndex)
     val selectedLeg = selectedItin?.legs?.getOrNull(d.selectedLegIndex)
-    val selectedAirline = d.selectedCarrierCode?.let { db.airlineByIata[it] }
+    val selectedAirline = if (isPrivate) {
+        AviationEngine.PRIVATE_CHARTER_AIRLINE
+    } else {
+        d.selectedCarrierCode?.let { db.airlineByIata[it] }
+    }
     val selectedAircraft = d.selectedAircraftCode?.let { db.aircraftByCode[it] } ?: d.availableAircraft.firstOrNull()
     val selectedCorridor = d.corridors.firstOrNull { it.id == d.selectedCorridorId } ?: d.corridors.firstOrNull()
     val selectedSched = d.schedules.getOrNull(d.selectedScheduleIndex)
+    val privateTailReg = remember(isPrivate, selectedAircraft?.code, d.origin?.iata, d.dest?.iata) {
+        if (isPrivate && selectedAircraft != null) {
+            AviationEngine.generatePrivateTailRegistration(
+                selectedAircraft.code,
+                d.origin?.iata.orEmpty(),
+                d.dest?.iata.orEmpty()
+            )
+        } else null
+    }
     val metroSiblings = remember(db, d.origin?.iata) {
         d.origin?.let { AviationEngine.getMetroSiblings(db, it.iata) } ?: emptyList()
     }
     val originHasRoutes = remember(db, d.origin?.iata) {
         d.origin?.let { AviationEngine.hasOutboundCommercialRoutes(db, it.iata) } ?: true
     }
-    val nearestHub = remember(db, d.origin?.iata, originHasRoutes) {
-        if (!originHasRoutes && d.origin != null) {
+    val nearestHub = remember(db, d.origin?.iata, originHasRoutes, isPrivate) {
+        if (!isPrivate && !originHasRoutes && d.origin != null) {
             AviationEngine.findNearestCommercialHub(db, d.origin)
         } else null
     }
-    val directWindowInfo = remember(db, d.origin?.iata, d.durationTargetMin, originHasRoutes) {
-        if (originHasRoutes && d.origin != null) {
+    val directWindowInfo = remember(db, d.origin?.iata, d.durationTargetMin, originHasRoutes, isPrivate) {
+        if (!isPrivate && originHasRoutes && d.origin != null) {
             AviationEngine.inspectDirectWindow(db, d.origin.iata, d.durationTargetMin)
         } else null
     }
@@ -103,8 +119,12 @@ fun DispatchScreen(
         IosGlassCard {
             SectionHeader(
                 title = Strings.t(lang, "dispatch.step1.title"),
-                trailingBadge = selectedLeg?.let {
-                    Strings.t(lang, "dispatch.step1.carriers", mapOf("count" to it.carriers.size))
+                trailingBadge = if (isPrivate) {
+                    Strings.t(lang, "dispatch.mode.privateBadge")
+                } else {
+                    selectedLeg?.let {
+                        Strings.t(lang, "dispatch.step1.carriers", mapOf("count" to it.carriers.size))
+                    }
                 }
             )
             Spacer(Modifier.height(12.dp))
@@ -199,8 +219,8 @@ fun DispatchScreen(
                 }
             }
 
-            // Honest zero-route home base notice (decoupled from commercial departure hub; reserves space for future #19 charter)
-            if (!originHasRoutes && d.origin != null) {
+            // Honest zero-route home base notice (decoupled from commercial departure hub; dual entry for #17 hub & #19 private charter)
+            if (!isPrivate && !originHasRoutes && d.origin != null) {
                 Spacer(Modifier.height(10.dp))
                 LiquidTonalSurface(
                     cornerRadius = 16.dp,
@@ -239,14 +259,14 @@ fun DispatchScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )
-                        if (nearestHub != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (nearestHub != null) {
                                 LiquidTonalSurface(
                                     selected = true,
                                     cornerRadius = 999.dp,
@@ -268,6 +288,20 @@ fun DispatchScreen(
                                         color = palette.accent
                                     )
                                 }
+                            }
+                            LiquidTonalSurface(
+                                selected = nearestHub == null,
+                                cornerRadius = 999.dp,
+                                accentColor = palette.accent,
+                                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                                onClick = { vm.setOperationMode(OperationMode.CHARTER_PRIVATE) },
+                                modifier = Modifier.testTag("dispatch_switch_private_btn")
+                            ) {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.zeroRoute.switchPrivate"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (nearestHub == null) palette.accent else palette.textPrimary
+                                )
                             }
                         }
                     }
@@ -433,7 +467,7 @@ fun DispatchScreen(
 
             // Featured real destinations matching duration
             if (d.featuredDests.isEmpty()) {
-                if (originHasRoutes) {
+                if (isPrivate || originHasRoutes) {
                     Text(
                         text = Strings.t(lang, "dispatch.feat.empty"),
                         style = MaterialTheme.typography.bodySmall,
@@ -463,24 +497,183 @@ fun DispatchScreen(
             }
         }
 
-        // 2. AIRLINE, CONNECTING ITINERARIES, SCHEDULE & SEAT
+        // 2. AIRLINE & SCHEDULE (COMMERCIAL) / PRIVATE CHARTER + LOW-KEY MODE DROPDOWN PILL
         IosGlassCard {
-            val matchBadge = when {
-                selectedItin == null -> Strings.t(lang, "dispatch.match.none")
-                selectedItin.stops == 0 -> Strings.t(
-                    lang,
-                    "dispatch.match.direct",
-                    mapOf("count" to selectedItin.legs.first().carriers.size)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isPrivate) Strings.t(lang, "dispatch.private.title") else Strings.t(lang, "dispatch.step2.title"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f)
                 )
-                else -> Strings.t(lang, "dispatch.match.conn", mapOf("stops" to selectedItin.stops))
+                Box {
+                    val activeModeLabel = if (isPrivate) {
+                        Strings.t(lang, "dispatch.mode.private")
+                    } else {
+                        Strings.t(lang, "dispatch.mode.commercial")
+                    }
+                    LiquidTonalSurface(
+                        selected = isPrivate,
+                        cornerRadius = 999.dp,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
+                        onClick = { showModeMenu = true },
+                        modifier = Modifier.testTag("dispatch_mode_dropdown_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = activeModeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isPrivate) palette.accent else palette.textSecondary,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = null,
+                                tint = if (isPrivate) palette.accent else palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showModeMenu,
+                        onDismissRequest = { showModeMenu = false },
+                        containerColor = palette.sheetBg
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.mode.commercial"),
+                                    color = if (!isPrivate) palette.accent else palette.textPrimary,
+                                    fontWeight = if (!isPrivate) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                showModeMenu = false
+                                vm.setOperationMode(OperationMode.COMMERCIAL)
+                            },
+                            modifier = Modifier.testTag("dispatch_mode_option_commercial")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.mode.private"),
+                                    color = if (isPrivate) palette.accent else palette.textPrimary,
+                                    fontWeight = if (isPrivate) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                showModeMenu = false
+                                vm.setOperationMode(OperationMode.CHARTER_PRIVATE)
+                            },
+                            modifier = Modifier.testTag("dispatch_mode_option_private")
+                        )
+                    }
+                }
             }
-            SectionHeader(
-                title = Strings.t(lang, "dispatch.step2.title"),
-                trailingBadge = matchBadge
-            )
             Spacer(Modifier.height(12.dp))
 
-            if (selectedItin == null || selectedLeg == null) {
+            if (isPrivate) {
+                if (selectedItin == null || selectedLeg == null || selectedAircraft == null) {
+                    Text(
+                        text = Strings.t(lang, "dispatch.noRoute"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.semanticAmber
+                    )
+                } else {
+                    val statusText = when {
+                        selectedItin.rangeExceeded -> Strings.t(lang, "dispatch.private.rangeExceeded")
+                        selectedItin.isTechStop -> Strings.t(
+                            lang,
+                            "dispatch.private.techStopCount",
+                            mapOf("count" to selectedItin.viaIatas.size)
+                        )
+                        else -> Strings.t(
+                            lang,
+                            "dispatch.private.rangeMargin",
+                            mapOf("km" to selectedItin.rangeMarginKm)
+                        )
+                    }
+                    val statusColor = when {
+                        selectedItin.rangeExceeded -> palette.semanticAmber
+                        selectedItin.isTechStop -> palette.accent
+                        else -> palette.semanticGreen
+                    }
+                    LiquidTonalSurface(
+                        cornerRadius = 18.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dispatch_private_summary_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = privateTailReg ?: selectedAircraft.code,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = if (selectedItin.isTechStop) {
+                                        val viaLabel = selectedItin.viaIatas.joinToString(" · ")
+                                        val stopMin = selectedItin.layovers.sum()
+                                        "${Strings.t(lang, "dispatch.private.techStopChip", mapOf("via" to viaLabel))} · ${
+                                            Strings.t(lang, "dispatch.private.techStopMeta", mapOf("dur" to AviationEngine.formatDurationCompact(stopMin)))
+                                        }"
+                                    } else {
+                                        Strings.t(lang, "dispatch.private.onDemand")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IosBadgePill(
+                                text = statusText,
+                                color = statusColor,
+                                mono = true
+                            )
+                        }
+                    }
+
+                    if (selectedItin.isTechStop && selectedItin.legs.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        IosSegmentedControl(
+                            options = selectedItin.legs.mapIndexed { idx, leg ->
+                                idx to "${leg.origin.iata} → ${leg.dest.iata}"
+                            },
+                            selected = d.selectedLegIndex,
+                            onSelect = { vm.selectLeg(it) }
+                        )
+                    }
+
+                    if (selectedItin.rangeExceeded) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = Strings.t(lang, "dispatch.private.rangeExceededDetail"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.semanticAmber
+                        )
+                    }
+                }
+            } else if (selectedItin == null || selectedLeg == null) {
                 Text(
                     text = if (!originHasRoutes) Strings.t(lang, "dispatch.zeroRoute.step2")
                     else Strings.t(lang, "dispatch.noRoute"),
@@ -684,15 +877,22 @@ fun DispatchScreen(
 
         // 3. AIRCRAFT HANGAR, VISUAL FLEET PICKER, FOCUS TAG & GOAL
         if (selectedAircraft != null && selectedLeg != null) {
+            val fleetList = if (isPrivate) d.privateFleet.ifEmpty { d.availableAircraft } else d.availableAircraft
             IosGlassCard {
                 SectionHeader(
                     title = Strings.t(lang, "dispatch.step3.title"),
-                    trailingBadge = Strings.t(lang, "dispatch.step3.hint")
+                    trailingBadge = if (isPrivate) {
+                        Strings.t(lang, "dispatch.private.fleetHint")
+                    } else {
+                        Strings.t(lang, "dispatch.step3.hint")
+                    }
                 )
                 Spacer(Modifier.height(12.dp))
 
-                val tailReg = remember(selectedAirline, selectedAircraft, selectedSched) {
-                    if (selectedAirline != null) {
+                val tailReg = remember(isPrivate, privateTailReg, selectedAirline, selectedAircraft, selectedSched) {
+                    if (isPrivate && privateTailReg != null) {
+                        privateTailReg
+                    } else if (selectedAirline != null) {
                         AviationEngine.generateTailRegistration(
                             selectedAirline,
                             selectedAircraft.code,
@@ -719,24 +919,35 @@ fun DispatchScreen(
                     SpecMiniTile(Strings.t(lang, "dispatch.spec.range"), "${selectedAircraft.maxRangeKm}", "km", Modifier.weight(1f))
                 }
 
-                // Visual Fleet Picker with mini transparent aircraft PNGs (restored from Web!)
-                if (d.availableAircraft.size > 1) {
+                // Visual Fleet Picker with mini transparent aircraft assets (runway-gated in Private mode)
+                if (fleetList.size > 1) {
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = Strings.t(lang, "dispatch.fleet.label"),
+                        text = if (isPrivate) Strings.t(lang, "dispatch.private.fleetHint") else Strings.t(lang, "dispatch.fleet.label"),
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(d.availableAircraft, key = { it.code }) { ac ->
+                        items(fleetList, key = { it.code }) { ac ->
                             val isSel = ac.code == selectedAircraft.code
+                            val routeOrig = d.origin ?: selectedLeg.origin
+                            val routeDest = d.dest ?: selectedLeg.dest
+                            val runwayOk = !isPrivate || AviationEngine.isAircraftRouteRunwayCompatible(ac, routeOrig, routeDest)
+                            val runwayReason = when {
+                                runwayOk -> null
+                                ac.minRunwaySize >= 3 -> Strings.t(lang, "dispatch.private.runwayLarge")
+                                else -> Strings.t(lang, "dispatch.private.runwayMed")
+                            }
                             val miniPng = remember(db, ac.code) { AviationEngine.aircraftAssetPath(db, ac.code) }
                             LiquidTonalSurface(
-                                selected = isSel,
+                                selected = isSel && runwayOk,
                                 cornerRadius = 16.dp,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                onClick = { vm.selectAircraft(ac.code) }
+                                onClick = if (runwayOk) ({ vm.selectAircraft(ac.code) }) else null,
+                                modifier = Modifier
+                                    .alpha(if (runwayOk) 1f else 0.42f)
+                                    .testTag("dispatch_fleet_chip_${ac.code}")
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -754,12 +965,12 @@ fun DispatchScreen(
                                     Text(
                                         text = ac.code,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSel) palette.accent else palette.textPrimary
+                                        color = if (isSel && runwayOk) palette.accent else palette.textPrimary
                                     )
                                     Text(
-                                        text = ac.name.substringAfter(' '),
+                                        text = runwayReason ?: ac.name.substringAfter(' '),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        color = palette.textMuted,
+                                        color = if (runwayReason != null) palette.semanticAmber else palette.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -935,7 +1146,11 @@ fun DispatchScreen(
                 IosInsetDivider(0.dp)
                 Spacer(Modifier.height(14.dp))
 
-                val totalMin = max(15, selectedItin.totalBlockMin + selectedCorridor.totalTimeDeltaMin)
+                val totalMin = if (isPrivate) {
+                    max(15, selectedItin.totalBlockMin)
+                } else {
+                    max(15, selectedItin.totalBlockMin + selectedCorridor.totalTimeDeltaMin)
+                }
                 val subText = if (selectedItin.legs.size == 1) {
                     val gnd = if (totalMin < 45) 8 else if (totalMin < 120) 14 else 18
                     Strings.t(lang, "dispatch.preview.subSingle", mapOf("air" to max(8, totalMin - gnd), "gnd" to gnd))
@@ -973,7 +1188,33 @@ fun DispatchScreen(
                             color = palette.textSecondary
                         )
                     }
-                    if (selectedSched != null) {
+                    if (isPrivate && privateTailReg != null) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "FBO · $privateTailReg",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "${selectedItin.legs.first().origin.iata} → ${selectedItin.legs.last().dest.iata}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accent
+                            )
+                            Text(
+                                text = if (selectedItin.isTechStop) {
+                                    Strings.t(
+                                        lang,
+                                        "dispatch.private.techStopMeta",
+                                        mapOf("dur" to AviationEngine.formatDurationCompact(selectedItin.layovers.sum()))
+                                    )
+                                } else {
+                                    "On-Demand"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                color = palette.textMuted
+                            )
+                        }
+                    } else if (selectedSched != null) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = "${selectedLeg.origin.iata} ${selectedSched.dep}",
@@ -994,8 +1235,10 @@ fun DispatchScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+                val departBlocked = isPrivate && selectedItin.rangeExceeded
                 IosPrimaryButton(
-                    text = Strings.t(lang, "dispatch.preview.cta"),
+                    text = if (departBlocked) Strings.t(lang, "dispatch.private.blockedCta") else Strings.t(lang, "dispatch.preview.cta"),
+                    enabled = !departBlocked,
                     onClick = { vm.openBoardingPassSheet() },
                     modifier = Modifier.fillMaxWidth(),
                     leading = { PlaneVectorIcon(tint = palette.accentOnFill, size = 16.dp, rotationDeg = 45f) }
@@ -1038,7 +1281,7 @@ fun DispatchScreen(
         AirportSearchSheet(
             db = db,
             lang = lang,
-            requireRoutes = isOrigin,
+            requireRoutes = isOrigin && !isPrivate,
             excludeIata = if (isOrigin) d.dest?.iata else d.origin?.iata,
             title = if (isOrigin) Strings.t(lang, "dispatch.from.label") else Strings.t(lang, "dispatch.to.label"),
             onDismiss = { searchMode = null },
@@ -1229,6 +1472,8 @@ private fun FeaturedDestCard(
                 overflow = TextOverflow.Ellipsis
             )
             val meta = when {
+                feat.isPrivateCharter && feat.techStopIata != null -> Strings.t(lang, "dispatch.private.featTech")
+                feat.isPrivateCharter -> Strings.t(lang, "dispatch.private.featDirect")
                 feat.isClosestFallback -> Strings.t(lang, "dispatch.feat.closest")
                 feat.isConnecting && feat.viaIata != null -> Strings.t(lang, "dispatch.feat.conn", mapOf("via" to feat.viaIata))
                 feat.isSiblingOrigin -> Strings.t(lang, "dispatch.feat.sibTag", mapOf("iata" to feat.origin.iata))

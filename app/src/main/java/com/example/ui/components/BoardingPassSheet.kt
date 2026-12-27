@@ -38,6 +38,7 @@ import coil.request.ImageRequest
 import com.example.data.AviationDatabase
 import com.example.data.AviationEngine
 import com.example.data.FlightPlan
+import com.example.data.OperationMode
 import com.example.i18n.AppLang
 import com.example.i18n.Strings
 import com.example.ui.theme.*
@@ -113,15 +114,18 @@ fun BoardingPassSheet(
                         onSelect = onSelectLeg
                     )
                     if (plan.layoverAfterMin > 0) {
+                        val isTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
                         IosBadgePill(
                             text = Strings.t(
                                 lang,
-                                "bp.layoverPill",
+                                if (isTech) "bp.techStopPill" else "bp.layoverPill",
                                 mapOf("iata" to plan.dest.iata, "dur" to AviationEngine.formatDurationCompact(plan.layoverAfterMin))
                             ),
                             color = palette.accent,
                             mono = true,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("bp_stop_pill")
                         )
                     }
                 }
@@ -162,13 +166,14 @@ fun BoardingPassSheet(
                                 size = 36.dp
                             )
                             Column {
+                                val isPrivate = plan.operationMode == OperationMode.CHARTER_PRIVATE
                                 Text(
-                                    text = plan.airline.displayName(lang),
+                                    text = if (isPrivate) Strings.t(lang, "bp.privateHeader") else plan.airline.displayName(lang),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = palette.textPrimary
                                 )
                                 Text(
-                                    text = plan.airline.alliance.ifBlank { plan.cabin },
+                                    text = if (isPrivate) Strings.t(lang, "bp.privateSub") else plan.airline.alliance.ifBlank { plan.cabin },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textSecondary
                                 )
@@ -210,7 +215,7 @@ fun BoardingPassSheet(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = plan.flightNumber,
+                                text = if (plan.operationMode == OperationMode.CHARTER_PRIVATE) plan.tailRegistration else plan.flightNumber,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = palette.textPrimary
                             )

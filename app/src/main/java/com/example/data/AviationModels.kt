@@ -3,6 +3,22 @@ package com.example.data
 import com.example.i18n.AppLang
 import kotlinx.serialization.Serializable
 
+enum class OperationMode(val id: String) {
+    COMMERCIAL("commercial"),
+    CHARTER_PRIVATE("charter_private");
+
+    companion object {
+        fun fromId(id: String?): OperationMode =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() } ?: COMMERCIAL
+    }
+}
+
+/**
+ * Lightweight feature gate reserved for future license/Pro unlocks.
+ * All operation modes are unlocked in Phase 2.
+ */
+fun isOperationModeUnlocked(mode: OperationMode): Boolean = true
+
 @Serializable
 data class Airport(
     val iata: String,
@@ -221,7 +237,11 @@ data class Itinerary(
     val totalAirMin: Int,
     val sameCarrier: Boolean,
     val viaIatas: List<String>,
-    val sharedAlliance: String = ""
+    val sharedAlliance: String = "",
+    val operationMode: OperationMode = OperationMode.COMMERCIAL,
+    val isTechStop: Boolean = false,
+    val rangeExceeded: Boolean = false,
+    val rangeMarginKm: Int = 0
 )
 
 data class FeaturedDest(
@@ -233,7 +253,9 @@ data class FeaturedDest(
     val isConnecting: Boolean,
     val viaIata: String? = null,
     val score: Double = 0.0,
-    val isClosestFallback: Boolean = false
+    val isClosestFallback: Boolean = false,
+    val isPrivateCharter: Boolean = false,
+    val techStopIata: String? = null
 )
 
 data class DirectWindowRange(
@@ -323,7 +345,9 @@ data class FlightPlan(
     val zone: String = "Z2",
     val seq: String = "014",
     val baggage: String = "2PC · 23KG",
-    val bcbpString: String = ""
+    val bcbpString: String = "",
+    val operationMode: OperationMode = OperationMode.COMMERCIAL,
+    val isTechStopLeg: Boolean = false
 )
 
 data class DiversionCandidate(

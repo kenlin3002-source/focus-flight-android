@@ -73,6 +73,7 @@ data class ActiveFlightState(
 }
 
 data class DispatchUiState(
+    val operationMode: OperationMode = OperationMode.COMMERCIAL,
     val origin: Airport? = null,
     val dest: Airport? = null,
     val durationTargetMin: Int = 90,
@@ -84,6 +85,8 @@ data class DispatchUiState(
     val schedules: List<ScheduleSlot> = emptyList(),
     val selectedScheduleIndex: Int = 0,
     val availableAircraft: List<Aircraft> = emptyList(),
+    val privateFleet: List<Aircraft> = emptyList(),
+    val privateAircraftPinned: Boolean = false,
     val selectedAircraftCode: String? = null,
     val corridors: List<AirwayCorridor> = emptyList(),
     val selectedCorridorId: String? = null,
@@ -233,6 +236,7 @@ class FocusFlightViewModel(
                     dispatch = it.dispatch.copy(
                         origin = orig,
                         dest = dest,
+                        privateFleet = AviationEngine.getPrivateFleet(coreDb),
                         selectedSeat = acc.defaultSeat,
                         selectedTagId = acc.tags.firstOrNull()?.id ?: "focus"
                     )
@@ -278,40 +282,75 @@ class FocusFlightViewModel(
             val d = st.dispatch
             val leg = d.itineraries.getOrNull(d.selectedItineraryIndex)?.legs?.getOrNull(d.selectedLegIndex)
             if (leg != null) {
-                val activeCruiseKmh = d.selectedAircraftCode
-                    ?.let { fullDb.aircraftByCode[it]?.cruiseKmh }
-                    ?: 820
-                val upgradedCorridors = if (
-                    precomputedCorridors != null &&
-                    leg.origin.iata == snapshotLeg.origin.iata &&
-                    leg.dest.iata == snapshotLeg.dest.iata &&
-                    activeCruiseKmh == snapshotCruiseKmh
-                ) {
-                    precomputedCorridors
+                if (d.operationMode == OperationMode.CHARTER_PRIVATE) {
+                    val activeAc = d.selectedAircraftCode?.let { fullDb.aircraftByCode[it] }
+                        ?: d.privateFleet.firstOrNull()
+                    if (d.origin != null && d.dest != null && activeAc != null) {
+                        val updatedItin = AviationEngine.planPrivateCharterItinerary(
+                            fullDb, d.origin, d.dest, activeAc,
+                            preferredCorridorId = d.selectedCorridorId
+                        )
+                        if (updatedItin != null) {
+                            val activeLegIdx = d.selectedLegIndex.coerceIn(0, updatedItin.legs.lastIndex)
+                            val activeLeg = updatedItin.legs[activeLegIdx]
+                            val upgradedCorridors = AviationEngine.planCorridors(
+                                fullDb, activeLeg.origin, activeLeg.dest, cruiseKmh = activeAc.cruiseKmh
+                            )
+                            val corrId = activeLeg.selectedCorridorId?.takeIf { id -> upgradedCorridors.any { it.id == id } }
+                                ?: upgradedCorridors.firstOrNull()?.id
+                            st.copy(
+                                db = fullDb,
+                                isMapReady = true,
+                                dispatch = d.copy(
+                                    itineraries = listOf(updatedItin),
+                                    selectedLegIndex = activeLegIdx,
+                                    corridors = upgradedCorridors,
+                                    selectedCorridorId = corrId,
+                                    privateFleet = AviationEngine.getPrivateFleet(fullDb)
+                                )
+                            )
+                        } else {
+                            st.copy(db = fullDb, isMapReady = true)
+                        }
+                    } else {
+                        st.copy(db = fullDb, isMapReady = true)
+                    }
                 } else {
-                    AviationEngine.planCorridors(fullDb, leg.origin, leg.dest, cruiseKmh = activeCruiseKmh)
-                }
-                val chosenCorrId = leg.selectedCorridorId?.takeIf { id ->
-                    upgradedCorridors.any { it.id == id }
-                } ?: upgradedCorridors.firstOrNull()?.id
-                val chosenCorr = upgradedCorridors.firstOrNull { it.id == chosenCorrId }
-                val carrierCode = d.selectedCarrierCode ?: leg.selectedCarrier
-                val updatedFleet = AviationEngine.getAircraftForCarrierAndRoute(
-                    fullDb, carrierCode, leg.origin, leg.dest,
-                    routeDistanceKm = chosenCorr?.totalKm?.toDouble()
-                )
-                val nextAc = d.selectedAircraftCode?.takeIf { code -> updatedFleet.any { it.code == code } }
-                    ?: updatedFleet.firstOrNull()?.code
-                st.copy(
-                    db = fullDb,
-                    isMapReady = true,
-                    dispatch = d.copy(
-                        availableAircraft = updatedFleet,
-                        selectedAircraftCode = nextAc,
-                        corridors = upgradedCorridors,
-                        selectedCorridorId = chosenCorrId
+                    val activeCruiseKmh = d.selectedAircraftCode
+                        ?.let { fullDb.aircraftByCode[it]?.cruiseKmh }
+                        ?: 820
+                    val upgradedCorridors = if (
+                        precomputedCorridors != null &&
+                        leg.origin.iata == snapshotLeg.origin.iata &&
+                        leg.dest.iata == snapshotLeg.dest.iata &&
+                        activeCruiseKmh == snapshotCruiseKmh
+                    ) {
+                        precomputedCorridors
+                    } else {
+                        AviationEngine.planCorridors(fullDb, leg.origin, leg.dest, cruiseKmh = activeCruiseKmh)
+                    }
+                    val chosenCorrId = leg.selectedCorridorId?.takeIf { id ->
+                        upgradedCorridors.any { it.id == id }
+                    } ?: upgradedCorridors.firstOrNull()?.id
+                    val chosenCorr = upgradedCorridors.firstOrNull { it.id == chosenCorrId }
+                    val carrierCode = d.selectedCarrierCode ?: leg.selectedCarrier
+                    val updatedFleet = AviationEngine.getAircraftForCarrierAndRoute(
+                        fullDb, carrierCode, leg.origin, leg.dest,
+                        routeDistanceKm = chosenCorr?.totalKm?.toDouble()
                     )
-                )
+                    val nextAc = d.selectedAircraftCode?.takeIf { code -> updatedFleet.any { it.code == code } }
+                        ?: updatedFleet.firstOrNull()?.code
+                    st.copy(
+                        db = fullDb,
+                        isMapReady = true,
+                        dispatch = d.copy(
+                            availableAircraft = updatedFleet,
+                            selectedAircraftCode = nextAc,
+                            corridors = upgradedCorridors,
+                            selectedCorridorId = chosenCorrId
+                        )
+                    )
+                }
             } else {
                 st.copy(db = fullDb, isMapReady = true)
             }
@@ -372,6 +411,38 @@ class FocusFlightViewModel(
     // Dispatch Actions (Full Web Mechanics: Location Lock + Multi-Leg Connecting)
     // =========================================================================
 
+    fun setOperationMode(mode: OperationMode) {
+        if (!isOperationModeUnlocked(mode)) return
+        val st = _ui.value
+        val db = st.db ?: return
+        if (st.dispatch.operationMode == mode) return
+        val orig = st.dispatch.origin
+        val privateFleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+        val nextDest = if (mode == OperationMode.CHARTER_PRIVATE && orig != null &&
+            (st.dispatch.dest == null || st.dispatch.dest.iata == orig.iata)
+        ) {
+            val starterAc = privateFleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+            starterAc?.let {
+                AviationEngine.featuredDestinationsPrivate(db, orig.iata, it, st.dispatch.durationTargetMin, limit = 1)
+                    .firstOrNull()?.dest
+            }
+        } else {
+            st.dispatch.dest
+        }
+        _ui.update {
+            it.copy(
+                dispatch = it.dispatch.copy(
+                    operationMode = mode,
+                    dest = nextDest,
+                    privateFleet = privateFleet,
+                    privateAircraftPinned = false
+                )
+            )
+        }
+        recomputeDispatchRoute()
+        refreshFeaturedDestinations()
+    }
+
     fun setOrigin(airport: Airport, forceUnlockMetro: Boolean = false) {
         val st = _ui.value
         val acc = st.account
@@ -382,10 +453,19 @@ class FocusFlightViewModel(
             if (!isMetro) return
         }
         val nextDest = if (st.dispatch.dest?.iata == airport.iata) {
-            st.db?.routes?.get(airport.iata)?.keys
-                ?.mapNotNull { st.db.airportByIata[it] }
-                ?.maxByOrNull { it.hubScore }
-                ?: st.dispatch.dest
+            if (st.dispatch.operationMode == OperationMode.CHARTER_PRIVATE && st.db != null) {
+                val fleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(st.db) }
+                val compatible = fleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, airport) }
+                compatible?.let {
+                    AviationEngine.featuredDestinationsPrivate(st.db, airport.iata, it, st.dispatch.durationTargetMin, limit = 1)
+                        .firstOrNull()?.dest
+                } ?: st.dispatch.dest
+            } else {
+                st.db?.routes?.get(airport.iata)?.keys
+                    ?.mapNotNull { st.db.airportByIata[it] }
+                    ?.maxByOrNull { it.hubScore }
+                    ?: st.dispatch.dest
+            }
         } else st.dispatch.dest
 
         _ui.update { it.copy(dispatch = it.dispatch.copy(origin = airport, dest = nextDest)) }
@@ -395,8 +475,8 @@ class FocusFlightViewModel(
                 syncAccountIfSignedIn(updated)
             }
         }
-        refreshFeaturedDestinations()
         recomputeDispatchRoute()
+        refreshFeaturedDestinations()
     }
 
     fun setDestination(airport: Airport, switchOrigin: Airport? = null) {
@@ -455,7 +535,18 @@ class FocusFlightViewModel(
         val st = _ui.value
         val db = st.db ?: return
         val orig = st.dispatch.origin ?: return
-        val featured = AviationEngine.featuredDestinations(db, orig.iata, st.dispatch.durationTargetMin, limit = 12)
+        val featured = if (st.dispatch.operationMode == OperationMode.CHARTER_PRIVATE) {
+            val privateFleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val activeAc = st.dispatch.selectedAircraftCode
+                ?.let { code -> privateFleet.firstOrNull { it.code == code } }
+                ?.takeIf { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+                ?: privateFleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, orig) }
+            if (activeAc != null) {
+                AviationEngine.featuredDestinationsPrivate(db, orig.iata, activeAc, st.dispatch.durationTargetMin, limit = 12)
+            } else emptyList()
+        } else {
+            AviationEngine.featuredDestinations(db, orig.iata, st.dispatch.durationTargetMin, limit = 12)
+        }
         _ui.update { it.copy(dispatch = it.dispatch.copy(featuredDests = featured)) }
     }
 
@@ -464,6 +555,61 @@ class FocusFlightViewModel(
         val db = st.db ?: return
         val orig = st.dispatch.origin ?: return
         val dest = st.dispatch.dest ?: return
+
+        if (st.dispatch.operationMode == OperationMode.CHARTER_PRIVATE) {
+            val privateFleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val pinnedCode = if (st.dispatch.privateAircraftPinned) st.dispatch.selectedAircraftCode else null
+            val chosenAc = AviationEngine.recommendPrivateAircraft(db, orig, dest, preferredCode = pinnedCode)
+            val keptPinned = st.dispatch.privateAircraftPinned && chosenAc?.code == pinnedCode
+            if (chosenAc == null) {
+                _ui.update {
+                    it.copy(
+                        dispatch = it.dispatch.copy(
+                            itineraries = emptyList(),
+                            selectedItineraryIndex = 0,
+                            selectedLegIndex = 0,
+                            selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                            schedules = emptyList(),
+                            availableAircraft = privateFleet,
+                            privateFleet = privateFleet,
+                            privateAircraftPinned = false,
+                            selectedAircraftCode = null,
+                            corridors = emptyList(),
+                            selectedCorridorId = null
+                        )
+                    )
+                }
+                return
+            }
+            val itin = AviationEngine.planPrivateCharterItinerary(db, orig, dest, chosenAc)
+            val firstLeg = itin?.legs?.firstOrNull()
+            val corridors = if (firstLeg != null) {
+                AviationEngine.planCorridors(db, firstLeg.origin, firstLeg.dest, cruiseKmh = chosenAc.cruiseKmh)
+            } else emptyList()
+            val corrId = firstLeg?.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
+                ?: corridors.firstOrNull()?.id
+            val schedules = firstLeg?.selectedSchedule?.let { listOf(it) } ?: emptyList()
+
+            _ui.update {
+                it.copy(
+                    dispatch = it.dispatch.copy(
+                        itineraries = listOfNotNull(itin),
+                        selectedItineraryIndex = 0,
+                        selectedLegIndex = 0,
+                        selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                        schedules = schedules,
+                        selectedScheduleIndex = 0,
+                        availableAircraft = privateFleet,
+                        privateFleet = privateFleet,
+                        privateAircraftPinned = keptPinned,
+                        selectedAircraftCode = chosenAc.code,
+                        corridors = corridors,
+                        selectedCorridorId = corrId
+                    )
+                )
+            }
+            return
+        }
 
         val itins = AviationEngine.findItineraries(db, orig.iata, dest.iata)
         val chosenItin = itins.firstOrNull()
@@ -522,8 +668,37 @@ class FocusFlightViewModel(
         carrierCode: String
     ) {
         val db = _ui.value.db ?: return
+        val d = _ui.value.dispatch
         val itin = itins.getOrNull(itinIdx) ?: return
         val leg = itin.legs.getOrNull(legIdx) ?: return
+
+        if (itin.operationMode == OperationMode.CHARTER_PRIVATE || d.operationMode == OperationMode.CHARTER_PRIVATE) {
+            val privateFleet = d.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val acCode = leg.selectedAircraftCode ?: d.selectedAircraftCode
+            val aircraft = acCode?.let { db.aircraftByCode[it] } ?: privateFleet.firstOrNull() ?: return
+            val corridors = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = aircraft.cruiseKmh)
+            val corrId = leg.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
+                ?: corridors.firstOrNull()?.id
+            val schedules = leg.selectedSchedule?.let { listOf(it) } ?: emptyList()
+            _ui.update {
+                it.copy(
+                    dispatch = it.dispatch.copy(
+                        itineraries = itins,
+                        selectedItineraryIndex = itinIdx,
+                        selectedLegIndex = legIdx,
+                        selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                        schedules = schedules,
+                        selectedScheduleIndex = 0,
+                        availableAircraft = privateFleet,
+                        privateFleet = privateFleet,
+                        selectedAircraftCode = aircraft.code,
+                        corridors = corridors,
+                        selectedCorridorId = corrId
+                    )
+                )
+            }
+            return
+        }
 
         val savedCruiseKmh = leg.selectedAircraftCode?.let { db.aircraftByCode[it]?.cruiseKmh } ?: 820
         val initialCorridors = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = savedCruiseKmh)
@@ -609,6 +784,41 @@ class FocusFlightViewModel(
     fun selectAircraft(code: String) {
         val db = _ui.value.db
         val d = _ui.value.dispatch
+        if (d.operationMode == OperationMode.CHARTER_PRIVATE && db != null) {
+            val orig = d.origin ?: return
+            val dest = d.dest ?: return
+            val ac = db.aircraftByCode[code]?.takeIf { it.operationRole == Aircraft.ROLE_PRIVATE } ?: return
+            if (!AviationEngine.isAircraftRouteRunwayCompatible(ac, orig, dest)) return
+            val privateFleet = d.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+            val itin = AviationEngine.planPrivateCharterItinerary(db, orig, dest, ac)
+            val firstLeg = itin?.legs?.firstOrNull()
+            val corridors = if (firstLeg != null) {
+                AviationEngine.planCorridors(db, firstLeg.origin, firstLeg.dest, cruiseKmh = ac.cruiseKmh)
+            } else emptyList()
+            val corrId = firstLeg?.selectedCorridorId?.takeIf { id -> corridors.any { it.id == id } }
+                ?: corridors.firstOrNull()?.id
+            val schedules = firstLeg?.selectedSchedule?.let { listOf(it) } ?: emptyList()
+            _ui.update {
+                it.copy(
+                    dispatch = it.dispatch.copy(
+                        itineraries = listOfNotNull(itin),
+                        selectedItineraryIndex = 0,
+                        selectedLegIndex = 0,
+                        selectedCarrierCode = AviationEngine.PRIVATE_CHARTER_IATA,
+                        schedules = schedules,
+                        selectedScheduleIndex = 0,
+                        availableAircraft = privateFleet,
+                        privateFleet = privateFleet,
+                        privateAircraftPinned = true,
+                        selectedAircraftCode = ac.code,
+                        corridors = corridors,
+                        selectedCorridorId = corrId
+                    )
+                )
+            }
+            refreshFeaturedDestinations()
+            return
+        }
         val updatedItins = d.itineraries.toMutableList()
         val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
         val leg = itin?.legs?.getOrNull(d.selectedLegIndex)
@@ -643,6 +853,67 @@ class FocusFlightViewModel(
     fun selectCorridor(id: String) {
         val db = _ui.value.db
         val d = _ui.value.dispatch
+        if (d.operationMode == OperationMode.CHARTER_PRIVATE && db != null) {
+            val updatedItins = d.itineraries.toMutableList()
+            val itin = updatedItins.getOrNull(d.selectedItineraryIndex) ?: return
+            val leg = itin.legs.getOrNull(d.selectedLegIndex) ?: return
+            val targetCorr = d.corridors.firstOrNull { it.id == id } ?: return
+            val ac = d.selectedAircraftCode?.let { db.aircraftByCode[it] } ?: return
+            val safeRange = AviationEngine.effectiveMaxRangeKm(ac)
+
+            if (itin.stops == 0 && d.origin != null && d.dest != null) {
+                val replanned = AviationEngine.planPrivateCharterItinerary(
+                    db, d.origin, d.dest, ac, preferredCorridorId = id
+                )
+                if (replanned != null) {
+                    val activeLeg = replanned.legs.firstOrNull()
+                    val corridors = if (activeLeg != null) {
+                        AviationEngine.planCorridors(db, activeLeg.origin, activeLeg.dest, cruiseKmh = ac.cruiseKmh)
+                    } else d.corridors
+                    val corrId = activeLeg?.selectedCorridorId ?: id
+                    _ui.update {
+                        it.copy(
+                            dispatch = it.dispatch.copy(
+                                itineraries = listOf(replanned),
+                                selectedItineraryIndex = 0,
+                                selectedLegIndex = 0,
+                                schedules = activeLeg?.selectedSchedule?.let { listOf(it) } ?: emptyList(),
+                                corridors = corridors,
+                                selectedCorridorId = corrId
+                            )
+                        )
+                    }
+                    return
+                }
+            }
+
+            val legs = itin.legs.toMutableList()
+            legs[d.selectedLegIndex] = leg.copy(selectedCorridorId = id)
+            val legMargins = legs.mapIndexed { idx, l ->
+                val distKm = if (idx == d.selectedLegIndex) {
+                    targetCorr.totalKm
+                } else {
+                    val pool = AviationEngine.planCorridors(db, l.origin, l.dest, cruiseKmh = ac.cruiseKmh)
+                    (pool.firstOrNull { it.id == l.selectedCorridorId } ?: pool.firstOrNull())?.totalKm ?: 0
+                }
+                safeRange - distKm
+            }
+            val updatedMargin = legMargins.minOrNull() ?: (safeRange - targetCorr.totalKm)
+            updatedItins[d.selectedItineraryIndex] = itin.copy(
+                legs = legs,
+                rangeMarginKm = updatedMargin,
+                rangeExceeded = updatedMargin < 0
+            )
+            _ui.update {
+                it.copy(
+                    dispatch = it.dispatch.copy(
+                        itineraries = updatedItins,
+                        selectedCorridorId = id
+                    )
+                )
+            }
+            return
+        }
         val updatedItins = d.itineraries.toMutableList()
         val itin = updatedItins.getOrNull(d.selectedItineraryIndex)
         val leg = itin?.legs?.getOrNull(d.selectedLegIndex)
@@ -706,57 +977,94 @@ class FocusFlightViewModel(
         val db = st.db ?: return
         val d = st.dispatch
         val itin = d.itineraries.getOrNull(d.selectedItineraryIndex) ?: return
+        if (itin.rangeExceeded) return
         val tag = st.account.tags.firstOrNull { it.id == d.selectedTagId } ?: PilotAccount.DefaultTags.first()
+        val isPrivate = d.operationMode == OperationMode.CHARTER_PRIVATE || itin.operationMode == OperationMode.CHARTER_PRIVATE
 
         val plans = itin.legs.mapIndexed { idx, leg ->
-            val carrierCode = if (idx == d.selectedLegIndex) d.selectedCarrierCode ?: leg.selectedCarrier else leg.selectedCarrier
-            val airline = db.airlineByIata[carrierCode] ?: Airline(
-                iata = carrierCode, icao = carrierCode, name = carrierCode, zh = carrierCode,
-                iso = "", region = "", routeCount = 1, color = "#F2AD84", fleet = listOf("A320"),
-                intlCapable = true, alliance = "", ticketPrefix = "695", regPrefix = "B-"
-            )
-            val schedList = if (idx == d.selectedLegIndex && d.schedules.isNotEmpty()) d.schedules
-            else AviationEngine.getSchedulesForRoute(db, carrierCode, leg.origin, leg.dest, leg.blockMin)
-            val sched = if (idx == d.selectedLegIndex) schedList.getOrElse(d.selectedScheduleIndex) { schedList.first() }
-            else leg.selectedSchedule ?: schedList.first()
-
-            val initialCorridors = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
-            else AviationEngine.planCorridors(db, leg.origin, leg.dest)
-            val targetCorrId = if (idx == d.selectedLegIndex) d.selectedCorridorId else leg.selectedCorridorId
-            val initialCorr = initialCorridors.firstOrNull { it.id == targetCorrId } ?: initialCorridors.first()
-
-            val fleet = if (idx == d.selectedLegIndex && d.availableAircraft.isNotEmpty()) d.availableAircraft
-            else AviationEngine.getAircraftForCarrierAndRoute(
-                db, carrierCode, leg.origin, leg.dest,
-                routeDistanceKm = initialCorr.totalKm.toDouble()
-            )
-            val acCode = if (idx == d.selectedLegIndex) d.selectedAircraftCode ?: sched.aircraftCode else leg.selectedAircraftCode ?: sched.aircraftCode
-            val aircraft = fleet.firstOrNull { it.code == acCode }
-                ?: fleet.firstOrNull()
-                ?: db.aircraftByCode[acCode]!!
-
-            val corr = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) {
-                initialCorr
+            if (isPrivate) {
+                val acCode = leg.selectedAircraftCode ?: d.selectedAircraftCode ?: "G650"
+                val aircraft = db.aircraftByCode[acCode] ?: AviationEngine.getPrivateFleet(db).first()
+                val tailReg = AviationEngine.generatePrivateTailRegistration(
+                    aircraft.code,
+                    itin.legs.first().origin.iata,
+                    itin.legs.last().dest.iata
+                )
+                val corrPool = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
+                else AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = aircraft.cruiseKmh)
+                val targetCorrId = if (idx == d.selectedLegIndex) d.selectedCorridorId else leg.selectedCorridorId
+                val corr = corrPool.firstOrNull { it.id == targetCorrId } ?: corrPool.first()
+                val sched = leg.selectedSchedule ?: AviationEngine.buildPrivateScheduleSlot(
+                    leg.origin, leg.dest, aircraft, leg.blockMin, tailReg
+                )
+                val isTechLeg = itin.isTechStop && idx < itin.legs.lastIndex
+                AviationEngine.buildFlightPlan(
+                    origin = leg.origin,
+                    dest = leg.dest,
+                    airline = AviationEngine.PRIVATE_CHARTER_AIRLINE,
+                    aircraft = aircraft,
+                    schedule = sched.copy(flightNumber = tailReg),
+                    seat = AviationEngine.PRIVATE_CHARTER_SEAT,
+                    corridor = corr,
+                    baseBlockMin = leg.blockMin,
+                    focusTag = tag,
+                    focusGoal = d.focusGoal,
+                    legIndex = idx,
+                    totalLegs = itin.legs.size,
+                    layoverAfterMin = itin.layovers.getOrElse(idx) { 0 },
+                    operationMode = OperationMode.CHARTER_PRIVATE,
+                    isTechStopLeg = isTechLeg
+                )
             } else {
-                val recomputed = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = aircraft.cruiseKmh)
-                recomputed.firstOrNull { it.id == initialCorr.id } ?: recomputed.first()
-            }
+                val carrierCode = if (idx == d.selectedLegIndex) d.selectedCarrierCode ?: leg.selectedCarrier else leg.selectedCarrier
+                val airline = db.airlineByIata[carrierCode] ?: Airline(
+                    iata = carrierCode, icao = carrierCode, name = carrierCode, zh = carrierCode,
+                    iso = "", region = "", routeCount = 1, color = "#F2AD84", fleet = listOf("A320"),
+                    intlCapable = true, alliance = "", ticketPrefix = "695", regPrefix = "B-"
+                )
+                val schedList = if (idx == d.selectedLegIndex && d.schedules.isNotEmpty()) d.schedules
+                else AviationEngine.getSchedulesForRoute(db, carrierCode, leg.origin, leg.dest, leg.blockMin)
+                val sched = if (idx == d.selectedLegIndex) schedList.getOrElse(d.selectedScheduleIndex) { schedList.first() }
+                else leg.selectedSchedule ?: schedList.first()
 
-            AviationEngine.buildFlightPlan(
-                origin = leg.origin,
-                dest = leg.dest,
-                airline = airline,
-                aircraft = aircraft,
-                schedule = sched,
-                seat = d.selectedSeat,
-                corridor = corr,
-                baseBlockMin = leg.blockMin,
-                focusTag = tag,
-                focusGoal = d.focusGoal,
-                legIndex = idx,
-                totalLegs = itin.legs.size,
-                layoverAfterMin = itin.layovers.getOrElse(idx) { 0 }
-            )
+                val initialCorridors = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) d.corridors
+                else AviationEngine.planCorridors(db, leg.origin, leg.dest)
+                val targetCorrId = if (idx == d.selectedLegIndex) d.selectedCorridorId else leg.selectedCorridorId
+                val initialCorr = initialCorridors.firstOrNull { it.id == targetCorrId } ?: initialCorridors.first()
+
+                val fleet = if (idx == d.selectedLegIndex && d.availableAircraft.isNotEmpty()) d.availableAircraft
+                else AviationEngine.getAircraftForCarrierAndRoute(
+                    db, carrierCode, leg.origin, leg.dest,
+                    routeDistanceKm = initialCorr.totalKm.toDouble()
+                )
+                val acCode = if (idx == d.selectedLegIndex) d.selectedAircraftCode ?: sched.aircraftCode else leg.selectedAircraftCode ?: sched.aircraftCode
+                val aircraft = fleet.firstOrNull { it.code == acCode }
+                    ?: fleet.firstOrNull()
+                    ?: db.aircraftByCode[acCode]!!
+
+                val corr = if (idx == d.selectedLegIndex && d.corridors.isNotEmpty()) {
+                    initialCorr
+                } else {
+                    val recomputed = AviationEngine.planCorridors(db, leg.origin, leg.dest, cruiseKmh = aircraft.cruiseKmh)
+                    recomputed.firstOrNull { it.id == initialCorr.id } ?: recomputed.first()
+                }
+
+                AviationEngine.buildFlightPlan(
+                    origin = leg.origin,
+                    dest = leg.dest,
+                    airline = airline,
+                    aircraft = aircraft,
+                    schedule = sched,
+                    seat = d.selectedSeat,
+                    corridor = corr,
+                    baseBlockMin = leg.blockMin,
+                    focusTag = tag,
+                    focusGoal = d.focusGoal,
+                    legIndex = idx,
+                    totalLegs = itin.legs.size,
+                    layoverAfterMin = itin.layovers.getOrElse(idx) { 0 }
+                )
+            }
         }
 
         _ui.update {
@@ -1762,9 +2070,18 @@ class FocusFlightViewModel(
         val db = st.db
         val landedAirport = db?.airportByIata?.get(scoredRecord.destIata)
         val nextDest = if (db != null && landedAirport != null) {
-            db.routes[landedAirport.iata]?.keys
-                ?.mapNotNull { db.airportByIata[it] }
-                ?.maxByOrNull { it.hubScore }
+            if (st.dispatch.operationMode == OperationMode.CHARTER_PRIVATE) {
+                val fleet = st.dispatch.privateFleet.ifEmpty { AviationEngine.getPrivateFleet(db) }
+                val compatAc = fleet.firstOrNull { AviationEngine.isAircraftRunwayCompatible(it, landedAirport) }
+                compatAc?.let {
+                    AviationEngine.featuredDestinationsPrivate(db, landedAirport.iata, it, st.dispatch.durationTargetMin, limit = 1)
+                        .firstOrNull()?.dest
+                }
+            } else {
+                db.routes[landedAirport.iata]?.keys
+                    ?.mapNotNull { db.airportByIata[it] }
+                    ?.maxByOrNull { it.hubScore }
+            }
         } else null
 
         _ui.update {
