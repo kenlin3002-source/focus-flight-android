@@ -412,15 +412,17 @@ private fun computeBounds(
     val cosSum = lons.sumOf { cos(Math.toRadians(it)) }
     val cLon = Math.toDegrees(atan2(sinSum, cosSum))
 
-    var maxDLon = 12.0
+    var maxDLon = if (corridor?.isClosedLoop == true) 2.2 else 12.0
     for (lon in lons) {
         var d = abs(lon - cLon)
         if (d > 180.0) d = 360.0 - d
         if (d * 2.0 > maxDLon) maxDLon = d * 2.0
     }
-    val spanLat = max(10.0, maxLat - minLat)
+    val minLatSpan = if (corridor?.isClosedLoop == true) 2.2 else 10.0
+    val spanLat = max(minLatSpan, maxLat - minLat)
     val span = max(maxDLon, spanLat * 1.45)
-    val z = (240.0 / span).toFloat().coerceIn(1.05f, 7.5f)
+    val maxZoom = if (corridor?.isClosedLoop == true) 12.0f else 7.5f
+    val z = (240.0 / span).toFloat().coerceIn(1.05f, maxZoom)
     return MapViewport(cLon, cLat, z)
 }
 
@@ -573,15 +575,28 @@ private fun DrawScope.drawWaypointsAndEndpoints(
     val minDx = 36.dp.toPx()
     val minDy = 18.dp.toPx()
 
+    val isLoop = corr.isClosedLoop || (
+        corr.waypoints.size >= 3 &&
+            corr.waypoints.first().ident == corr.waypoints.last().ident
+        )
+
     corr.waypoints.forEachIndexed { idx, w ->
         val pt = proj.project(w.lat, w.lon)
         val isEndpoint = idx == 0 || idx == corr.waypoints.lastIndex
+        if (isLoop && idx == corr.waypoints.lastIndex) {
+            // Return anchor coincides with DEP pin; avoid double-drawing overlapping labels
+            return@forEachIndexed
+        }
         if (isEndpoint) {
             val dotColor = if (idx == 0) accent else secondary
+            if (isLoop) {
+                drawCircle(secondary.copy(alpha = 0.28f), radius = dp1 * 10.5f, center = pt, style = Stroke(width = dp1 * 1.3f))
+            }
             drawCircle(dotColor.copy(alpha = 0.28f), radius = dp1 * 8f, center = pt)
             drawCircle(dotColor, radius = dp1 * 3.8f, center = pt)
             drawCircle(Color.White, radius = dp1 * 1.4f, center = pt)
-            val measured = textMeasurer.measure(w.ident, style = labelStyle)
+            val displayIdent = if (isLoop) "↻ ${w.ident}" else w.ident
+            val measured = textMeasurer.measure(displayIdent, style = labelStyle)
             val lx = (pt.x - measured.size.width / 2f).coerceIn(4f, (size.width - measured.size.width - 4f).coerceAtLeast(4f))
             val ly = (pt.y - measured.size.height - dp1 * 7f).coerceIn(4f, (size.height - measured.size.height - 4f).coerceAtLeast(4f))
             drawText(measured, topLeft = Offset(lx, ly))
@@ -637,9 +652,22 @@ private fun DrawScope.drawLogbookNetwork(
     val seenPairs = HashSet<String>()
 
     records.forEach { r ->
-        val k = if (r.originIata < r.destIata) "${r.originIata}-${r.destIata}" else "${r.destIata}-${r.originIata}"
+        val k = if (r.originIata == r.destIata) {
+            "${r.originIata}-LOOP-${r.distanceKm / 100}"
+        } else if (r.originIata < r.destIata) {
+            "${r.originIata}-${r.destIata}"
+        } else {
+            "${r.destIata}-${r.originIata}"
+        }
         if (seenPairs.add(k)) {
-            val samples = AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 22)
+            val samples = if (r.originIata == r.destIata) {
+                val radiusKm = (r.distanceKm / (2.0 * PI)).coerceIn(80.0, 420.0)
+                (0..28).map { i ->
+                    AviationEngine.offsetPoint(r.originLat, r.originLon, (i.toDouble() / 28.0) * 360.0, radiusKm)
+                }
+            } else {
+                AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 22)
+            }
             val path = Path()
             var prev: Offset? = null
             samples.forEach { (lat, lon) ->

@@ -68,7 +68,7 @@ class AviationRepositoryStartupTest {
         assertTrue(repo.isMapReady)
         assertTrue("Expected >= 200 world coastline rings", full.worldPolygons.size >= 200)
         assertTrue("Expected >= 1500 navaids", full.navaids.size >= 1500)
-        assertEquals(26, full.airways.size)
+        assertEquals(35, full.airways.size)
 
         // Subsequent calls hit cache directly
         assertSame(full, repo.loadCoreDatabase())
@@ -394,7 +394,7 @@ class AviationRepositoryStartupTest {
             val fullDb = vm.ui.value.db!!
             assertTrue(fullDb.worldPolygons.size >= 200)
             assertTrue(fullDb.navaids.size >= 1500)
-            assertEquals(26, fullDb.airways.size)
+            assertEquals(35, fullDb.airways.size)
 
             // Default TPE -> NRT dispatch corridors automatically upgraded with published ATS airway
             if (vm.ui.value.dispatch.origin?.iata == "TPE" && vm.ui.value.dispatch.dest?.iata == "NRT") {

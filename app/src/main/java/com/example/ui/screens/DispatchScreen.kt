@@ -70,12 +70,13 @@ fun DispatchScreen(
     }
 
     val isPrivate = d.operationMode == OperationMode.CHARTER_PRIVATE
+    val isAirForce = d.operationMode == OperationMode.AIR_FORCE
     val selectedItin = d.itineraries.getOrNull(d.selectedItineraryIndex)
     val selectedLeg = selectedItin?.legs?.getOrNull(d.selectedLegIndex)
-    val selectedAirline = if (isPrivate) {
-        AviationEngine.PRIVATE_CHARTER_AIRLINE
-    } else {
-        d.selectedCarrierCode?.let { db.airlineByIata[it] }
+    val selectedAirline = when {
+        isAirForce -> AviationEngine.AIR_FORCE_AIRLINE
+        isPrivate -> AviationEngine.PRIVATE_CHARTER_AIRLINE
+        else -> d.selectedCarrierCode?.let { db.airlineByIata[it] }
     }
     val selectedAircraft = d.selectedAircraftCode?.let { db.aircraftByCode[it] } ?: d.availableAircraft.firstOrNull()
     val selectedCorridor = d.corridors.firstOrNull { it.id == d.selectedCorridorId } ?: d.corridors.firstOrNull()
@@ -89,19 +90,28 @@ fun DispatchScreen(
             )
         } else null
     }
+    val militaryCallsign = remember(isAirForce, selectedAircraft?.code, d.origin?.iata, d.dest?.iata) {
+        if (isAirForce && selectedAircraft != null) {
+            AviationEngine.generateMilitaryCallsign(
+                selectedAircraft,
+                d.origin?.iata.orEmpty(),
+                d.dest?.iata.orEmpty()
+            )
+        } else null
+    }
     val metroSiblings = remember(db, d.origin?.iata) {
         d.origin?.let { AviationEngine.getMetroSiblings(db, it.iata) } ?: emptyList()
     }
     val originHasRoutes = remember(db, d.origin?.iata) {
         d.origin?.let { AviationEngine.hasOutboundCommercialRoutes(db, it.iata) } ?: true
     }
-    val nearestHub = remember(db, d.origin?.iata, originHasRoutes, isPrivate) {
-        if (!isPrivate && !originHasRoutes && d.origin != null) {
+    val nearestHub = remember(db, d.origin?.iata, originHasRoutes, isPrivate, isAirForce) {
+        if (!isPrivate && !isAirForce && !originHasRoutes && d.origin != null) {
             AviationEngine.findNearestCommercialHub(db, d.origin)
         } else null
     }
-    val directWindowInfo = remember(db, d.origin?.iata, d.durationTargetMin, originHasRoutes, isPrivate) {
-        if (!isPrivate && originHasRoutes && d.origin != null) {
+    val directWindowInfo = remember(db, d.origin?.iata, d.durationTargetMin, originHasRoutes, isPrivate, isAirForce) {
+        if (!isPrivate && !isAirForce && originHasRoutes && d.origin != null) {
             AviationEngine.inspectDirectWindow(db, d.origin.iata, d.durationTargetMin)
         } else null
     }
@@ -119,10 +129,10 @@ fun DispatchScreen(
         IosGlassCard {
             SectionHeader(
                 title = Strings.t(lang, "dispatch.step1.title"),
-                trailingBadge = if (isPrivate) {
-                    Strings.t(lang, "dispatch.mode.privateBadge")
-                } else {
-                    selectedLeg?.let {
+                trailingBadge = when {
+                    isAirForce -> Strings.t(lang, "dispatch.mode.airForceBadge")
+                    isPrivate -> Strings.t(lang, "dispatch.mode.privateBadge")
+                    else -> selectedLeg?.let {
                         Strings.t(lang, "dispatch.step1.carriers", mapOf("count" to it.carriers.size))
                     }
                 }
@@ -220,7 +230,7 @@ fun DispatchScreen(
             }
 
             // Honest zero-route home base notice (decoupled from commercial departure hub; dual entry for #17 hub & #19 private charter)
-            if (!isPrivate && !originHasRoutes && d.origin != null) {
+            if (!isPrivate && !isAirForce && !originHasRoutes && d.origin != null) {
                 Spacer(Modifier.height(10.dp))
                 LiquidTonalSurface(
                     cornerRadius = 16.dp,
@@ -465,9 +475,9 @@ fun DispatchScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            // Featured real destinations matching duration
+            // Featured real destinations matching duration (+ authentic military missions in Air Force mode)
             if (d.featuredDests.isEmpty()) {
-                if (isPrivate || originHasRoutes) {
+                if (isPrivate || isAirForce || originHasRoutes) {
                     Text(
                         text = Strings.t(lang, "dispatch.feat.empty"),
                         style = MaterialTheme.typography.bodySmall,
@@ -479,17 +489,26 @@ fun DispatchScreen(
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    items(d.featuredDests, key = { "${it.origin.iata}-${it.dest.iata}-${it.viaIata}" }) { feat ->
-                        val isSelected = feat.dest.iata == d.dest?.iata && feat.origin.iata == d.origin?.iata
+                    items(d.featuredDests, key = { "${it.origin.iata}-${it.dest.iata}-${it.viaIata}-${it.missionType}" }) { feat ->
+                        val isSelected = if (feat.isMilitaryMission) {
+                            isAirForce && d.activeMissionType == feat.missionType
+                        } else {
+                            (!isAirForce || d.activeMissionType.isBlank()) &&
+                                feat.dest.iata == d.dest?.iata && feat.origin.iata == d.origin?.iata
+                        }
                         FeaturedDestCard(
                             feat = feat,
                             selected = isSelected,
                             lang = lang,
                             onClick = {
-                                vm.setDestination(
-                                    airport = feat.dest,
-                                    switchOrigin = if (feat.isSiblingOrigin) feat.origin else null
-                                )
+                                if (feat.isMilitaryMission) {
+                                    vm.selectMilitaryMission(feat.missionType)
+                                } else {
+                                    vm.setDestination(
+                                        airport = feat.dest,
+                                        switchOrigin = if (feat.isSiblingOrigin) feat.origin else null
+                                    )
+                                }
                             }
                         )
                     }
@@ -497,7 +516,7 @@ fun DispatchScreen(
             }
         }
 
-        // 2. AIRLINE & SCHEDULE (COMMERCIAL) / PRIVATE CHARTER + LOW-KEY MODE DROPDOWN PILL
+        // 2. AIRLINE & SCHEDULE (COMMERCIAL) / PRIVATE CHARTER / AIR FORCE + LOW-KEY MODE DROPDOWN PILL
         IosGlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -505,19 +524,23 @@ fun DispatchScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPrivate) Strings.t(lang, "dispatch.private.title") else Strings.t(lang, "dispatch.step2.title"),
+                    text = when {
+                        isAirForce -> Strings.t(lang, "dispatch.airForce.title")
+                        isPrivate -> Strings.t(lang, "dispatch.private.title")
+                        else -> Strings.t(lang, "dispatch.step2.title")
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = palette.textPrimary,
                     modifier = Modifier.weight(1f)
                 )
                 Box {
-                    val activeModeLabel = if (isPrivate) {
-                        Strings.t(lang, "dispatch.mode.private")
-                    } else {
-                        Strings.t(lang, "dispatch.mode.commercial")
+                    val activeModeLabel = when {
+                        isAirForce -> Strings.t(lang, "dispatch.mode.airForce")
+                        isPrivate -> Strings.t(lang, "dispatch.mode.private")
+                        else -> Strings.t(lang, "dispatch.mode.commercial")
                     }
                     LiquidTonalSurface(
-                        selected = isPrivate,
+                        selected = isPrivate || isAirForce,
                         cornerRadius = 999.dp,
                         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                         onClick = { showModeMenu = true },
@@ -530,13 +553,13 @@ fun DispatchScreen(
                             Text(
                                 text = activeModeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isPrivate) palette.accent else palette.textSecondary,
+                                color = if (isPrivate || isAirForce) palette.accent else palette.textSecondary,
                                 maxLines = 1
                             )
                             Icon(
                                 imageVector = Icons.Rounded.ArrowDropDown,
                                 contentDescription = null,
-                                tint = if (isPrivate) palette.accent else palette.textSecondary,
+                                tint = if (isPrivate || isAirForce) palette.accent else palette.textSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -550,8 +573,8 @@ fun DispatchScreen(
                             text = {
                                 Text(
                                     text = Strings.t(lang, "dispatch.mode.commercial"),
-                                    color = if (!isPrivate) palette.accent else palette.textPrimary,
-                                    fontWeight = if (!isPrivate) FontWeight.SemiBold else FontWeight.Normal
+                                    color = if (!isPrivate && !isAirForce) palette.accent else palette.textPrimary,
+                                    fontWeight = if (!isPrivate && !isAirForce) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             },
                             onClick = {
@@ -574,12 +597,171 @@ fun DispatchScreen(
                             },
                             modifier = Modifier.testTag("dispatch_mode_option_private")
                         )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.mode.airForce"),
+                                    color = if (isAirForce) palette.accent else palette.textPrimary,
+                                    fontWeight = if (isAirForce) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                showModeMenu = false
+                                vm.setOperationMode(OperationMode.AIR_FORCE)
+                            },
+                            modifier = Modifier.testTag("dispatch_mode_option_air_force")
+                        )
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
 
-            if (isPrivate) {
+            if (isAirForce) {
+                if (selectedItin == null || selectedLeg == null || selectedAircraft == null) {
+                    Text(
+                        text = Strings.t(lang, "dispatch.noRoute"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.semanticAmber
+                    )
+                } else {
+                    val statusText = when {
+                        selectedItin.rangeExceeded -> Strings.t(lang, "dispatch.airForce.rangeExceeded")
+                        selectedItin.usesAar -> Strings.t(
+                            lang,
+                            "dispatch.airForce.aarTrack",
+                            mapOf("count" to selectedItin.aarTankerCount.coerceAtLeast(1))
+                        )
+                        selectedItin.isTechStop -> Strings.t(
+                            lang,
+                            "dispatch.airForce.techStopCount",
+                            mapOf("count" to selectedItin.viaIatas.size)
+                        )
+                        else -> Strings.t(
+                            lang,
+                            "dispatch.private.rangeMargin",
+                            mapOf("km" to selectedItin.rangeMarginKm)
+                        )
+                    }
+                    val statusColor = when {
+                        selectedItin.rangeExceeded -> palette.semanticAmber
+                        selectedItin.isTechStop || selectedItin.usesAar -> palette.accent
+                        else -> palette.semanticGreen
+                    }
+                    val missionSub = when {
+                        selectedItin.isMilitaryMission && selectedItin.missionType == AviationEngine.MISSION_TYPE_CAP ->
+                            Strings.t(lang, "dispatch.airForce.missionCap")
+                        selectedItin.isMilitaryMission ->
+                            Strings.t(lang, "dispatch.airForce.missionLoop")
+                        selectedItin.usesAar ->
+                            Strings.t(lang, "dispatch.airForce.aarTrack", mapOf("count" to selectedItin.aarTankerCount.coerceAtLeast(1)))
+                        selectedItin.isTechStop -> {
+                            val viaLabel = selectedItin.viaIatas.joinToString(" · ")
+                            val stopMin = selectedItin.layovers.sum()
+                            "${Strings.t(lang, "dispatch.private.techStopChip", mapOf("via" to viaLabel))} · ${
+                                Strings.t(lang, "dispatch.private.techStopMeta", mapOf("dur" to AviationEngine.formatDurationCompact(stopMin)))
+                            }"
+                        }
+                        else -> Strings.t(lang, "dispatch.airForce.pointToPoint")
+                    }
+                    LiquidTonalSurface(
+                        cornerRadius = 18.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dispatch_airforce_summary_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = militaryCallsign ?: selectedAircraft.code,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = missionSub,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IosBadgePill(
+                                text = statusText,
+                                color = statusColor,
+                                mono = true
+                            )
+                        }
+                    }
+
+                    if (!selectedItin.isMilitaryMission &&
+                        selectedAircraft.airRefuelCapable &&
+                        (selectedItin.isTechStop || selectedItin.usesAar || selectedItin.rangeExceeded)
+                    ) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            LiquidTonalSurface(
+                                selected = !d.preferAar,
+                                cornerRadius = 999.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                onClick = { vm.setPreferAar(false) },
+                                modifier = Modifier.testTag("dispatch_airforce_tech_toggle")
+                            ) {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.airForce.techToggle"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (!d.preferAar) palette.accent else palette.textSecondary
+                                )
+                            }
+                            LiquidTonalSurface(
+                                selected = d.preferAar,
+                                cornerRadius = 999.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                onClick = { vm.setPreferAar(true) },
+                                modifier = Modifier.testTag("dispatch_airforce_aar_toggle")
+                            ) {
+                                Text(
+                                    text = Strings.t(lang, "dispatch.airForce.aarToggle"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (d.preferAar) palette.accent else palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedItin.isTechStop && selectedItin.legs.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        IosSegmentedControl(
+                            options = selectedItin.legs.mapIndexed { idx, leg ->
+                                idx to "${leg.origin.iata} → ${leg.dest.iata}"
+                            },
+                            selected = d.selectedLegIndex,
+                            onSelect = { vm.selectLeg(it) }
+                        )
+                    }
+
+                    if (selectedItin.rangeExceeded) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = Strings.t(lang, "dispatch.airForce.rangeExceededDetail"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.semanticAmber
+                        )
+                    }
+                }
+            } else if (isPrivate) {
                 if (selectedItin == null || selectedLeg == null || selectedAircraft == null) {
                     Text(
                         text = Strings.t(lang, "dispatch.noRoute"),
@@ -877,20 +1059,26 @@ fun DispatchScreen(
 
         // 3. AIRCRAFT HANGAR, VISUAL FLEET PICKER, FOCUS TAG & GOAL
         if (selectedAircraft != null && selectedLeg != null) {
-            val fleetList = if (isPrivate) d.privateFleet.ifEmpty { d.availableAircraft } else d.availableAircraft
+            val fleetList = when {
+                isAirForce -> d.militaryFleet.ifEmpty { d.availableAircraft }
+                isPrivate -> d.privateFleet.ifEmpty { d.availableAircraft }
+                else -> d.availableAircraft
+            }
             IosGlassCard {
                 SectionHeader(
                     title = Strings.t(lang, "dispatch.step3.title"),
-                    trailingBadge = if (isPrivate) {
-                        Strings.t(lang, "dispatch.private.fleetHint")
-                    } else {
-                        Strings.t(lang, "dispatch.step3.hint")
+                    trailingBadge = when {
+                        isAirForce -> Strings.t(lang, "dispatch.airForce.fleetHint")
+                        isPrivate -> Strings.t(lang, "dispatch.private.fleetHint")
+                        else -> Strings.t(lang, "dispatch.step3.hint")
                     }
                 )
                 Spacer(Modifier.height(12.dp))
 
-                val tailReg = remember(isPrivate, privateTailReg, selectedAirline, selectedAircraft, selectedSched) {
-                    if (isPrivate && privateTailReg != null) {
+                val tailReg = remember(isAirForce, militaryCallsign, isPrivate, privateTailReg, selectedAirline, selectedAircraft, selectedSched) {
+                    if (isAirForce && militaryCallsign != null) {
+                        militaryCallsign
+                    } else if (isPrivate && privateTailReg != null) {
                         privateTailReg
                     } else if (selectedAirline != null) {
                         AviationEngine.generateTailRegistration(
@@ -919,11 +1107,15 @@ fun DispatchScreen(
                     SpecMiniTile(Strings.t(lang, "dispatch.spec.range"), "${selectedAircraft.maxRangeKm}", "km", Modifier.weight(1f))
                 }
 
-                // Visual Fleet Picker with mini transparent aircraft assets (runway-gated in Private mode)
+                // Visual Fleet Picker with mini transparent aircraft assets (runway- and ceiling-gated, zero modal spam)
                 if (fleetList.size > 1) {
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (isPrivate) Strings.t(lang, "dispatch.private.fleetHint") else Strings.t(lang, "dispatch.fleet.label"),
+                        text = when {
+                            isAirForce -> Strings.t(lang, "dispatch.airForce.fleetHint")
+                            isPrivate -> Strings.t(lang, "dispatch.private.fleetHint")
+                            else -> Strings.t(lang, "dispatch.fleet.label")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary
                     )
@@ -933,20 +1125,23 @@ fun DispatchScreen(
                             val isSel = ac.code == selectedAircraft.code
                             val routeOrig = d.origin ?: selectedLeg.origin
                             val routeDest = d.dest ?: selectedLeg.dest
-                            val runwayOk = !isPrivate || AviationEngine.isAircraftRouteRunwayCompatible(ac, routeOrig, routeDest)
-                            val runwayReason = when {
-                                runwayOk -> null
-                                ac.minRunwaySize >= 3 -> Strings.t(lang, "dispatch.private.runwayLarge")
-                                else -> Strings.t(lang, "dispatch.private.runwayMed")
+                            val runwayOk = (!isPrivate && !isAirForce) || AviationEngine.isAircraftRouteRunwayCompatible(ac, routeOrig, routeDest)
+                            val ceilingOk = selectedCorridor == null || AviationEngine.isAircraftCeilingCompatible(ac, selectedCorridor)
+                            val selectable = runwayOk && ceilingOk
+                            val lockReason = when {
+                                !runwayOk && ac.minRunwaySize >= 3 -> Strings.t(lang, "dispatch.private.runwayLarge")
+                                !runwayOk -> Strings.t(lang, "dispatch.private.runwayMed")
+                                !ceilingOk -> AviationEngine.formatCeilingRequirement(selectedCorridor.minCruiseAltFt, lang)
+                                else -> null
                             }
                             val miniPng = remember(db, ac.code) { AviationEngine.aircraftAssetPath(db, ac.code) }
                             LiquidTonalSurface(
-                                selected = isSel && runwayOk,
+                                selected = isSel && selectable,
                                 cornerRadius = 16.dp,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                onClick = if (runwayOk) ({ vm.selectAircraft(ac.code) }) else null,
+                                onClick = if (selectable) ({ vm.selectAircraft(ac.code) }) else null,
                                 modifier = Modifier
-                                    .alpha(if (runwayOk) 1f else 0.42f)
+                                    .alpha(if (selectable) 1f else 0.42f)
                                     .testTag("dispatch_fleet_chip_${ac.code}")
                             ) {
                                 Column(
@@ -965,12 +1160,12 @@ fun DispatchScreen(
                                     Text(
                                         text = ac.code,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSel && runwayOk) palette.accent else palette.textPrimary
+                                        color = if (isSel && selectable) palette.accent else palette.textPrimary
                                     )
                                     Text(
-                                        text = runwayReason ?: ac.name.substringAfter(' '),
+                                        text = lockReason ?: ac.name.substringAfter(' '),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        color = if (runwayReason != null) palette.semanticAmber else palette.textMuted,
+                                        color = palette.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1101,7 +1296,10 @@ fun DispatchScreen(
                     d.corridors.forEach { corr ->
                         val isSel = corr.id == selectedCorridor.id
                         val delta = corr.totalTimeDeltaMin
-                        val windStr = when {
+                        val airspaceTagLabel = AviationEngine.formatAirspaceBadge(corr, lang)
+                        val windStr = if (corr.isClosedLoop) {
+                            airspaceTagLabel ?: "LOOP"
+                        } else when {
                             delta < 0 -> Strings.t(lang, "dispatch.airway.tailwind", mapOf("delta" to delta))
                             delta > 0 -> Strings.t(lang, "dispatch.airway.headwind", mapOf("delta" to delta))
                             else -> Strings.t(lang, "dispatch.airway.calm")
@@ -1119,20 +1317,38 @@ fun DispatchScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = corr.displayName(lang),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = palette.textPrimary,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.weight(1f)
-                                    )
+                                    ) {
+                                        Text(
+                                            text = corr.displayName(lang),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (!corr.isClosedLoop && airspaceTagLabel != null) {
+                                            IosBadgePill(
+                                                text = airspaceTagLabel,
+                                                color = palette.textSecondary,
+                                                background = palette.tonalFill,
+                                                mono = true
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(6.dp))
                                     IosBadgePill(
                                         text = windStr,
-                                        color = if (delta <= 0) palette.semanticGreen else palette.semanticAmber
+                                        color = if (corr.isClosedLoop) palette.accent else if (delta <= 0) palette.semanticGreen else palette.semanticAmber
                                     )
                                 }
                                 Spacer(Modifier.height(3.dp))
+                                val flSuffix = if (corr.minCruiseAltFt > 0) " · ${corr.minCruiseFlLabel}" else ""
                                 Text(
-                                    text = "${corr.totalKm} km · ${corr.totalNm} nm · ${corr.waypoints.size} fixes",
+                                    text = "${corr.totalKm} km · ${corr.totalNm} nm · ${corr.waypoints.size} fixes$flSuffix",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                     color = palette.textSecondary
                                 )
@@ -1146,7 +1362,7 @@ fun DispatchScreen(
                 IosInsetDivider(0.dp)
                 Spacer(Modifier.height(14.dp))
 
-                val totalMin = if (isPrivate) {
+                val totalMin = if (isPrivate || isAirForce) {
                     max(15, selectedItin.totalBlockMin)
                 } else {
                     max(15, selectedItin.totalBlockMin + selectedCorridor.totalTimeDeltaMin)
@@ -1188,7 +1404,37 @@ fun DispatchScreen(
                             color = palette.textSecondary
                         )
                     }
-                    if (isPrivate && privateTailReg != null) {
+                    if (isAirForce && militaryCallsign != null) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "OPS · $militaryCallsign",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = if (selectedItin.isMilitaryMission) {
+                                    "↻ ${selectedItin.legs.first().origin.iata}"
+                                } else {
+                                    "${selectedItin.legs.first().origin.iata} → ${selectedItin.legs.last().dest.iata}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accent
+                            )
+                            Text(
+                                text = when {
+                                    selectedItin.usesAar -> "AAR ×${selectedItin.aarTankerCount.coerceAtLeast(1)}"
+                                    selectedItin.isTechStop -> Strings.t(
+                                        lang,
+                                        "dispatch.private.techStopMeta",
+                                        mapOf("dur" to AviationEngine.formatDurationCompact(selectedItin.layovers.sum()))
+                                    )
+                                    else -> AviationEngine.AIR_FORCE_SEAT_PILOT
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                color = palette.textMuted
+                            )
+                        }
+                    } else if (isPrivate && privateTailReg != null) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = "FBO · $privateTailReg",
@@ -1235,7 +1481,7 @@ fun DispatchScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                val departBlocked = isPrivate && selectedItin.rangeExceeded
+                val departBlocked = (isPrivate || isAirForce) && selectedItin.rangeExceeded
                 IosPrimaryButton(
                     text = if (departBlocked) Strings.t(lang, "dispatch.private.blockedCta") else Strings.t(lang, "dispatch.preview.cta"),
                     enabled = !departBlocked,
@@ -1281,7 +1527,7 @@ fun DispatchScreen(
         AirportSearchSheet(
             db = db,
             lang = lang,
-            requireRoutes = isOrigin && !isPrivate,
+            requireRoutes = isOrigin && !isPrivate && !isAirForce,
             excludeIata = if (isOrigin) d.dest?.iata else d.origin?.iata,
             title = if (isOrigin) Strings.t(lang, "dispatch.from.label") else Strings.t(lang, "dispatch.to.label"),
             onDismiss = { searchMode = null },
@@ -1454,7 +1700,7 @@ private fun FeaturedDestCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = feat.dest.iata,
+                    text = if (feat.isMilitaryMission) "↻ ${feat.origin.iata}" else feat.dest.iata,
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
                     color = if (selected) palette.accent else palette.textPrimary
                 )
@@ -1465,13 +1711,21 @@ private fun FeaturedDestCard(
                 )
             }
             Text(
-                text = feat.dest.displayCity(lang),
+                text = if (feat.isMilitaryMission) {
+                    if (lang == AppLang.EN) feat.missionTitleEn else feat.missionTitleZh
+                } else feat.dest.displayCity(lang),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             val meta = when {
+                feat.isMilitaryMission && feat.usesAar -> Strings.t(lang, "dispatch.airForce.featAar")
+                feat.isMilitaryMission && feat.missionType == AviationEngine.MISSION_TYPE_CAP -> "CAP Orbit"
+                feat.isMilitaryMission -> Strings.t(lang, "dispatch.airForce.missionLoop")
+                feat.isAirForce && feat.usesAar -> Strings.t(lang, "dispatch.airForce.featAar")
+                feat.isAirForce && feat.techStopIata != null -> Strings.t(lang, "dispatch.private.featTech")
+                feat.isAirForce -> Strings.t(lang, "dispatch.airForce.featDirect")
                 feat.isPrivateCharter && feat.techStopIata != null -> Strings.t(lang, "dispatch.private.featTech")
                 feat.isPrivateCharter -> Strings.t(lang, "dispatch.private.featDirect")
                 feat.isClosestFallback -> Strings.t(lang, "dispatch.feat.closest")
@@ -1482,7 +1736,7 @@ private fun FeaturedDestCard(
             Text(
                 text = meta,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = if (feat.isConnecting) palette.accent else palette.textMuted,
+                color = if (feat.isConnecting || feat.isMilitaryMission || feat.usesAar) palette.accent else palette.textMuted,
                 maxLines = 1
             )
         }

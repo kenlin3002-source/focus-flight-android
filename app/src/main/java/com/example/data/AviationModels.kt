@@ -5,7 +5,8 @@ import kotlinx.serialization.Serializable
 
 enum class OperationMode(val id: String) {
     COMMERCIAL("commercial"),
-    CHARTER_PRIVATE("charter_private");
+    CHARTER_PRIVATE("charter_private"),
+    AIR_FORCE("air_force");
 
     companion object {
         fun fromId(id: String?): OperationMode =
@@ -15,7 +16,7 @@ enum class OperationMode(val id: String) {
 
 /**
  * Lightweight feature gate reserved for future license/Pro unlocks.
- * All operation modes are unlocked in Phase 2.
+ * All operation modes are unlocked in Phase 2 & Phase 3.
  */
 fun isOperationModeUnlocked(mode: OperationMode): Boolean = true
 
@@ -191,7 +192,9 @@ data class PublishedAirway(
     val windMin: Int,
     val desc: String,
     val descEn: String,
-    val waypoints: List<Waypoint>
+    val waypoints: List<Waypoint>,
+    val minCruiseAltFt: Int = 0,
+    val airspaceTag: String = AirwayCorridor.TAG_STANDARD
 )
 
 @Serializable
@@ -211,9 +214,30 @@ data class AirwayCorridor(
     val detourPct: Double,
     val isDefault: Boolean = false,
     val atsRouteString: String = "",
-    val distDeltaMin: Int = 0
+    val distDeltaMin: Int = 0,
+    val minCruiseAltFt: Int = 0,
+    val airspaceTag: String = TAG_STANDARD,
+    val isClosedLoop: Boolean = false
 ) {
+    companion object {
+        const val TAG_STANDARD = "STANDARD"
+        const val TAG_HIGH_TERRAIN = "HIGH_TERRAIN"
+        const val TAG_RESTRICTED_ADVISORY = "RESTRICTED_ADVISORY"
+
+        val VALID_AIRSPACE_TAGS: Set<String> = setOf(
+            TAG_STANDARD,
+            TAG_HIGH_TERRAIN,
+            TAG_RESTRICTED_ADVISORY
+        )
+
+        fun normalizeAirspaceTag(raw: String?): String {
+            val upper = raw?.trim()?.uppercase().orEmpty()
+            return if (upper in VALID_AIRSPACE_TAGS) upper else TAG_STANDARD
+        }
+    }
+
     val totalTimeDeltaMin: Int get() = windMin + distDeltaMin
+    val minCruiseFlLabel: String get() = if (minCruiseAltFt > 0) "FL${minCruiseAltFt / 100}" else ""
     fun displayName(lang: AppLang): String = if (lang == AppLang.EN) nameEn else name
     fun displayDesc(lang: AppLang): String = if (lang == AppLang.EN) descEn else desc
 }
@@ -241,7 +265,13 @@ data class Itinerary(
     val operationMode: OperationMode = OperationMode.COMMERCIAL,
     val isTechStop: Boolean = false,
     val rangeExceeded: Boolean = false,
-    val rangeMarginKm: Int = 0
+    val rangeMarginKm: Int = 0,
+    val usesAar: Boolean = false,
+    val aarTankerCount: Int = 0,
+    val isMilitaryMission: Boolean = false,
+    val missionLabel: String = "",
+    val missionLabelEn: String = "",
+    val missionType: String = ""
 )
 
 data class FeaturedDest(
@@ -255,7 +285,13 @@ data class FeaturedDest(
     val score: Double = 0.0,
     val isClosestFallback: Boolean = false,
     val isPrivateCharter: Boolean = false,
-    val techStopIata: String? = null
+    val techStopIata: String? = null,
+    val isAirForce: Boolean = false,
+    val isMilitaryMission: Boolean = false,
+    val missionType: String = "",
+    val missionTitleZh: String = "",
+    val missionTitleEn: String = "",
+    val usesAar: Boolean = false
 )
 
 data class DirectWindowRange(
@@ -347,7 +383,9 @@ data class FlightPlan(
     val baggage: String = "2PC · 23KG",
     val bcbpString: String = "",
     val operationMode: OperationMode = OperationMode.COMMERCIAL,
-    val isTechStopLeg: Boolean = false
+    val isTechStopLeg: Boolean = false,
+    val usesAar: Boolean = false,
+    val missionType: String = ""
 )
 
 data class DiversionCandidate(

@@ -48,6 +48,56 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal data class BoardingPassHeaderFields(
+    val headerTitle: String,
+    val headerSubtitle: String,
+    val centerFlightLabel: String,
+    val seatValue: String,
+    val isClosedLoop: Boolean
+)
+
+/**
+ * Pure helper mapping a [FlightPlan] to mode-specific Boarding Pass display labels
+ * without altering ticket geometry or unified sheet height.
+ */
+internal fun buildBoardingPassHeaderFields(plan: FlightPlan, lang: AppLang): BoardingPassHeaderFields =
+    when (plan.operationMode) {
+        OperationMode.CHARTER_PRIVATE -> BoardingPassHeaderFields(
+            headerTitle = Strings.t(lang, "bp.privateHeader"),
+            headerSubtitle = Strings.t(lang, "bp.privateSub"),
+            centerFlightLabel = plan.tailRegistration,
+            seatValue = plan.seat,
+            isClosedLoop = false
+        )
+        OperationMode.AIR_FORCE -> {
+            val subKey = when {
+                plan.missionType == AviationEngine.MISSION_TYPE_CAP -> "bp.airForceCapSub"
+                plan.missionType == AviationEngine.MISSION_TYPE_CIRCUMNAV -> "bp.airForceLoopSub"
+                plan.usesAar -> "bp.airForceAarSub"
+                else -> "bp.airForceSub"
+            }
+            val seatVal = if (plan.seat == AviationEngine.AIR_FORCE_SEAT_AAR || (plan.usesAar && plan.aircraft.airRefuelCapable)) {
+                AviationEngine.AIR_FORCE_SEAT_AAR
+            } else {
+                AviationEngine.AIR_FORCE_SEAT_PILOT
+            }
+            BoardingPassHeaderFields(
+                headerTitle = plan.flightNumber,
+                headerSubtitle = Strings.t(lang, subKey),
+                centerFlightLabel = plan.flightNumber,
+                seatValue = seatVal,
+                isClosedLoop = plan.corridor.isClosedLoop
+            )
+        }
+        OperationMode.COMMERCIAL -> BoardingPassHeaderFields(
+            headerTitle = plan.airline.displayName(lang),
+            headerSubtitle = plan.airline.alliance.ifBlank { plan.cabin },
+            centerFlightLabel = plan.flightNumber,
+            seatValue = plan.seat,
+            isClosedLoop = false
+        )
+    }
+
 /**
  * Pure single-line itinerary summary shown inside the fixed-height strip above the ticket card.
  * Example (tech stop): `TPE → KEF · TECH STOP 35m → LHR`
@@ -56,8 +106,16 @@ internal fun buildItineraryStripText(plans: List<FlightPlan>, lang: AppLang): St
     if (plans.isEmpty()) return ""
     if (plans.size == 1) {
         val p = plans.first()
-        val nonstop = Strings.t(lang, "bp.strip.nonstop")
         val dur = AviationEngine.formatDurationCompact(p.blockMin)
+        if (p.operationMode == OperationMode.AIR_FORCE && p.corridor.isClosedLoop) {
+            val missionName = p.corridor.displayName(lang)
+            val aarPart = if (p.usesAar) " · ${Strings.t(lang, "bp.strip.aar")}" else ""
+            return "${p.origin.iata} ↻ $missionName$aarPart · $dur"
+        }
+        if (p.operationMode == OperationMode.AIR_FORCE && p.usesAar) {
+            return "${p.origin.iata} → ${p.dest.iata} · ${Strings.t(lang, "bp.strip.aar")} · $dur"
+        }
+        val nonstop = Strings.t(lang, "bp.strip.nonstop")
         return "${p.origin.iata} → ${p.dest.iata} · $nonstop $dur"
     }
     val sb = StringBuilder()
@@ -66,7 +124,9 @@ internal fun buildItineraryStripText(plans: List<FlightPlan>, lang: AppLang): St
         sb.append(" → ").append(p.dest.iata)
         if (idx < plans.lastIndex && p.layoverAfterMin > 0) {
             val dur = AviationEngine.formatDurationCompact(p.layoverAfterMin)
-            val isTech = p.isTechStopLeg || p.operationMode == OperationMode.CHARTER_PRIVATE
+            val isTech = p.isTechStopLeg ||
+                p.operationMode == OperationMode.CHARTER_PRIVATE ||
+                p.operationMode == OperationMode.AIR_FORCE
             val stopLabel = Strings.t(
                 lang,
                 if (isTech) "bp.strip.techStop" else "bp.strip.layover",
@@ -111,6 +171,7 @@ fun BoardingPassSheet(
     val todayLabel = remember {
         LocalDate.now().format(DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)).uppercase()
     }
+    val bpFields = remember(plan, lang) { buildBoardingPassHeaderFields(plan, lang) }
     val aircraftImgPath = remember(db, plan.aircraft.code) {
         db?.let { AviationEngine.aircraftAssetPath(it, plan.aircraft.code) }
     }
@@ -203,7 +264,9 @@ fun BoardingPassSheet(
                                     )
                                 }
                                 if (idx < plans.lastIndex && legPlan.layoverAfterMin > 0) {
-                                    val isTech = legPlan.isTechStopLeg || legPlan.operationMode == OperationMode.CHARTER_PRIVATE
+                                    val isTech = legPlan.isTechStopLeg ||
+                                        legPlan.operationMode == OperationMode.CHARTER_PRIVATE ||
+                                        legPlan.operationMode == OperationMode.AIR_FORCE
                                     val stopText = Strings.t(
                                         lang,
                                         if (isTech) "bp.strip.techStop" else "bp.strip.layover",
@@ -263,16 +326,16 @@ fun BoardingPassSheet(
                                 size = 36.dp
                             )
                             Column {
-                                val isPrivate = plan.operationMode == OperationMode.CHARTER_PRIVATE
                                 Text(
-                                    text = if (isPrivate) Strings.t(lang, "bp.privateHeader") else plan.airline.displayName(lang),
+                                    text = bpFields.headerTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = palette.textPrimary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("bp_header_title")
                                 )
                                 Text(
-                                    text = if (isPrivate) Strings.t(lang, "bp.privateSub") else plan.airline.alliance.ifBlank { plan.cabin },
+                                    text = bpFields.headerSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.textSecondary,
                                     maxLines = 1,
@@ -318,7 +381,7 @@ fun BoardingPassSheet(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = if (plan.operationMode == OperationMode.CHARTER_PRIVATE) plan.tailRegistration else plan.flightNumber,
+                                text = bpFields.centerFlightLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = palette.textPrimary
                             )
@@ -328,7 +391,18 @@ fun BoardingPassSheet(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(Modifier.width(22.dp).height(1.dp).background(palette.divider))
-                                PlaneVectorIcon(tint = palette.accent, size = 15.dp, rotationDeg = 90f)
+                                if (bpFields.isClosedLoop) {
+                                    Text(
+                                        text = "↻",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = palette.accent
+                                    )
+                                } else {
+                                    PlaneVectorIcon(tint = palette.accent, size = 15.dp, rotationDeg = 90f)
+                                }
                                 Box(Modifier.width(22.dp).height(1.dp).background(palette.divider))
                             }
                             Spacer(Modifier.height(4.dp))
@@ -418,7 +492,7 @@ fun BoardingPassSheet(
                         BpField("TERM / GATE", "${plan.terminal} · ${plan.gate}")
                         BpField("BOARD", plan.boardingLocal.ifBlank { plan.depLocal }, highlight = palette.accent)
                         BpField("ZONE / SEQ", "${plan.zone} · ${plan.seq}")
-                        BpField("SEAT", plan.seat, highlight = palette.accent, alignEnd = true)
+                        BpField("SEAT", bpFields.seatValue, highlight = palette.accent, alignEnd = true)
                     }
 
                     // Mini aircraft + ATC route + Baggage / Focus Goal strip
