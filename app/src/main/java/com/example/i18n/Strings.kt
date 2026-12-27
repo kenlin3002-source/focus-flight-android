@@ -1,5 +1,7 @@
 package com.example.i18n
 
+import com.example.BuildConfig
+
 enum class AppLang(val code: String) {
     ZH_HANT("zh-Hant"),
     EN("en");
@@ -416,7 +418,7 @@ object Strings {
         "settings.aboutDev" to "Enting Studio",
         "settings.devKicker" to "開發者工具",
         "settings.devOnboardingPreview" to "[DEV] 重置並預覽首次導入流程",
-        "about.version" to "v3.2",
+        "about.version" to "v${BuildConfig.VERSION_NAME}",
         "about.developer" to "Developer",
 
         // Onboarding (3-Step Seat 31F Check-In Flow)
@@ -862,7 +864,7 @@ object Strings {
         "settings.aboutDev" to "Enting Studio",
         "settings.devKicker" to "Developer",
         "settings.devOnboardingPreview" to "[DEV] Reset & Preview Onboarding",
-        "about.version" to "v3.2",
+        "about.version" to "v${BuildConfig.VERSION_NAME}",
         "about.developer" to "Developer",
 
         // Onboarding (3-Step Seat 31F Check-In Flow)
