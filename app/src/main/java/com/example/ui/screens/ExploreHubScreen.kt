@@ -172,7 +172,14 @@ private fun ExploreBentoHub(
             }
         }
 
-        // 2. Signature 2-Column Bento Row (Web-Craft: A359 deco Airports Card + Live Chips Tags Card)
+        // 2. Signature 2-Column Bento Row (Web-Craft: latest/A359 deco Airports Card + Live Chips Tags Card)
+        val decoCode = latestFlight?.aircraftCode ?: "A359"
+        val decoAssetPath = remember(ui.db, decoCode) {
+            ui.db?.let { db ->
+                AviationEngine.aircraftAssetPath(db, decoCode)
+                    ?: AviationEngine.aircraftAssetPath(db, "A359")
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             IosGlassCard(
                 modifier = Modifier
@@ -183,19 +190,21 @@ private fun ExploreBentoHub(
                 contentPadding = PaddingValues(15.dp)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data("file:///android_asset/aircraft/a359.png")
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .width(104.dp)
-                            .height(42.dp)
-                            .offset(x = 12.dp, y = (-4).dp)
-                            .alpha(if (palette.isDark) 0.55f else 0.72f)
-                    )
+                    if (decoAssetPath != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(decoAssetPath)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .width(104.dp)
+                                .height(42.dp)
+                                .offset(x = 12.dp, y = (-4).dp)
+                                .alpha(if (palette.isDark) 0.55f else 0.72f)
+                        )
+                    }
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.SpaceBetween

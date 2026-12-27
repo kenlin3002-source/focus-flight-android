@@ -2934,7 +2934,8 @@ class FocusFlightViewModel(
                 tagColor = currentPlan.focusTag.color,
                 tagIcon = currentPlan.focusTag.icon,
                 focusScore = 65,
-                status = "diverted"
+                status = "diverted",
+                operationMode = currentPlan.operationMode.id
             )
             persistFlightRecordAndLockLocation(rec, rec.destIata)
             if (snap != null && projected != null) {
@@ -2994,7 +2995,8 @@ class FocusFlightViewModel(
             corridor = divertCorridor,
             baseBlockMin = candidate.etaMin,
             focusTag = currentPlan.focusTag,
-            focusGoal = currentPlan.focusGoal
+            focusGoal = currentPlan.focusGoal,
+            operationMode = currentPlan.operationMode
         )
         val t0 = AviationEngine.computeTelemetry(divertPlan, divertPlan.timeline.taxiOutEnd)
         lastAnnouncedPhase = t0.phase

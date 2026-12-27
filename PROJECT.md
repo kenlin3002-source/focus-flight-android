@@ -43,7 +43,7 @@ focus-flight-android/
         │   ├── assets/              # 離線航空資料庫、機型側視圖、航空 Logo
         │   ├── res/                 # Option C 舷窗向量 Icon、Barlow/Inter/JetBrains Mono 字型、Enting Studio 向量標誌
         │   └── java/com/example/    # 原生 Kotlin + Compose 原始碼
-        └── test/java/com/example/   # 31 個 JVM + Robolectric 自動化單元測試
+        └── test/java/com/example/   # JVM + Robolectric 自動化單元與 Compose UI 測試
 ```
 
 ### 原始碼分層（`app/src/main/java/com/example/`）
@@ -56,7 +56,7 @@ focus-flight-android/
 | **數據分析** | `data/AnalyticsEngine.kt` | 週／月／年／總計區間邊界、KPI、時段分佈、標籤佔比、專注分數趨勢、造訪機場、飛官軍階 |
 | **資料模型** | `data/AviationModels.kt` | `Airport`、`Airline`、`Aircraft`、`Itinerary`、`AirwayCorridor`、`FlightPlan`、`Telemetry`、`FlightLogRecord`、`PilotAccount` |
 | **資料載入** | `data/AviationRepository.kt` | 非同步載入並快取 `assets/data/*.json`（顯式 `Charsets.UTF_8`）與可用圖片資產清單 |
-| **本地儲存** | `data/LocalPersistence.kt` | `FocusFlightDatabase`（Room v1 `flight_logs`）、`ProfilePreferencesStore`（DataStore）、`BackupManager`（Schema v2，兼容 Web 備份格式） |
+| **本地儲存** | `data/LocalPersistence.kt` | `FocusFlightDatabase`（Room v2 `flight_logs`，含 `v1→v2` 顯式遷移）、`ProfilePreferencesStore`（DataStore）、`BackupManager`（Schema v2，兼容 Web 備份格式） |
 | **雲端同步** | `data/CloudSyncRepository.kt` | `GoogleAuthHelper`＋ Firestore `users/{uid}` 與 `users/{uid}/flights` 雙向同步 |
 | **音效引擎** | `audio/CabinAudioEngine.kt` | 原生 `AudioTrack` 座艙白噪音與 HI-LO 安全帶提示音 |
 | **多語系** | `i18n/Strings.kt` | 繁體中文（`ZH_HANT`）與英文（`EN`）即時切換字典 |
@@ -72,7 +72,8 @@ focus-flight-android/
 - **資料庫（`app/src/main/assets/data/`）**：
   - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（55 機型：商業民航 36 ＋ 私人包機 9 ＋ 軍機 10）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
 - **圖資與字型**：
-  - `assets/aircraft/`（既有 17 張去背側視圖 PNG，引擎已支援 `.webp` 優先零改碼熱替換；後續擴充採分類子目錄 `commercial/`、`private/`、`military/fighter/`、`military/transport/` 並統一輸出 `820 × 240` 透明 WebP `q=90`，詳見 `docs/UI_MODES_AND_FLEET_SPEC.md`）、`assets/logos/`（15 個透明航空 Logo PNG）。
+  - `assets/aircraft/`：採分類子目錄儲存（`commercial/`、`private/`、`military/fighter/`、`military/transport/`），引擎支援遞迴掃描與 `.webp` 優先熱替換（統一規格為 `820 × 240` 透明 WebP `q=90`，詳見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)）。
+  - `assets/logos/`：15 個透明航空 Logo PNG。
   - `res/font/`：`Barlow`（Regular / SemiBold，品牌標準字）與 `Inter` / `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
   - `res/drawable/` & `res/mipmap-*/`：Seat 31F Option C 極簡舷窗向量圖示（`ic_seat31f_mark.xml`、純向量 Adaptive Foreground / Monochrome + 全密度 Mipmap + Android 12+ `#0D0F14` 系統 Splash）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
 
@@ -92,11 +93,10 @@ focus-flight-android/
 
 ## 5. 測試、CI 與本機開發
 
-### 自動化測試（共 31 個，全部位於 `app/src/test/java/com/example/`）
-- `AviationEngineUnitTest.kt`（12）：幾何／對蹠點／換日線、空資料與空 `carriers`、時區、1–2 轉機、8h+ 推薦配額、順逆風、遙測物理、遠洋備降。
-- `AnalyticsEngineUnitTest.kt`（5）：空日誌除零防護、多格式與無效 ISO、閏年／跨年週／DST／極端偏移、輸入淨化、軍階 `NaN/Infinity` 安全。
-- `AviationEngineRealDatasetAuditTest.kt`（5，Robolectric SDK 36）：對真實 5,467 機場 / 58,666 航段資料集驗證短程轉機（`LZN→KNH`、`HUN→TTT`）、同城機場、長程 10h+ 與現役機隊、跨洋航路風向、南太平洋遠洋備降。
-- `AviationAndAnalyticsTest.kt`（5）與 `LocalPersistenceAndI18nTest.kt`（4）：核心回歸、備份相容與雙語完整性。
+### 自動化測試（位於 `app/src/test/java/com/example/`）
+- **核心引擎與真實資料集稽核**：`AviationEngineUnitTest.kt`、`AnalyticsEngineUnitTest.kt`、`AviationEngineRealDatasetAuditTest.kt`（Robolectric SDK 36 驗證 5,467 機場 / 58,666 航段）、`AviationAndAnalyticsTest.kt`、`AviationRepositoryStartupTest.kt`。
+- **執飛模式、航路與物理驗證**：`CivilRoutingFoundationTest.kt`（#17）、`FleetExpansionModelTest.kt`（#18）、`CharterPrivateRoutingTest.kt`（#19）、`LandingGroundStopTest.kt`（#24）、`HighTerrainAndMilitaryModeTest.kt`（#20）。
+- **持久化、多語系與 UI 回歸**：`LocalPersistenceAndI18nTest.kt`（含 Room `MIGRATION_1_2` 與舊版 JSON 相容）、`FlightTimerPersistenceTest.kt`、`OnboardingGeoCatalogTest.kt`、`TopBarScrollBehaviorUnitTest.kt`、`BoardingPassAndUiFixTest.kt`。
 
 ### 常用指令與 CI
 - **CI（`.github/workflows/ci.yml`）**：PR 與 `main` push 自動執行：
@@ -121,13 +121,16 @@ focus-flight-android/
 - [x] **3 步驟首次登機導入流程**（Issue #15 / PR #21）：護照主基地選擇（優先呈現有真實定期航線樞紐）、主題預覽、品牌蜜桃色鎖定與 Debug 重置預覽工具。
 - [x] **商業民航航路與物理模型加固**（Issue #17 / PR #22）：2 小時區間權重優化、0 定期航線主基地解耦與鄰近樞紐提示、全庫通用中文城市名防呆、機型航程／跑道物理驗證。
 - [x] **55 架三大機隊資料模型與 WebP 熱替換**（Issue #18 / PR #23）：擴充民航補完、私人商務／短場包機與軍用戰機／運輸機性能規格（`operationRole`、`minRunwaySize`、`serviceCeilingFt`、`ferryRangeKm`、`airRefuelCapable`）與 `.webp` 優先載入鏈。
+- [x] **執飛模式分軌與私人包機航路**（Issue #19 / PR #26）：依 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md) 於 Card 2 右上低調下拉切換；支援私人包機純目的地導向、自動 Tech Stop、分類機隊掃描與 `isOperationModeUnlocked` 預留接口。
+- [x] **登機證統一視覺長度與落地中停雙軌休息機制**（Issue #24 / PR #27）：統一登機證卡片尺寸與中停條顯示；落地轉機／加油支援「留機續專注」與「下機休息」雙軌流程及 `FlightTimerService` 背景還原。
+- [x] **頂部欄捲動自動收合**（Issue #28 / PR #29）：`FocusTopBar` 隨列表捲動平滑收合以釋放閱讀空間。
+- [x] **高山走廊與軍機任務模式**（Issue #20 / PR #31）：高海拔地形走廊繞飛與升限門檻校驗、軍機真實目的地／CAP／環台任務規劃與 AAR 空中加油，並修正雷達圖視口邊界與捲動手勢。
+- [x] **3D 地球儀與設定頁主基地選擇器優化**（PR #32）：移除 3D 地球儀底部冗餘提示，將設定頁主基地晶片改為國家／機場兩段式選擇器。
+- [x] **P2/P3 核心修復與文件同步**：補齊 `FlightLogRecord.operationMode` 與 Room `MIGRATION_1_2`、預設座位統一 `31F`、日誌模式徽章、主基地鎖定提示、登機證固定高度列、探索頁動態機型路徑、`AnalyticsEngine` 時區／時間戳隔離與 `AviationEngine` 2-stop 三段聯盟交集修正，並合併 `docs/ui-modes-and-fleet-spec`。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
-- [ ] **執飛模式分軌（民航 × 私人包機）、Card 2 低調切換與全機場真實航路（Issue #19 · Phase 2）**：依 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md) 於 Card 2 右上低調下拉切換；私人包機採純目的地導向（依時間滑桿以真實物理推薦全球可達目的地，或手動輸入任意機場＋自動 Tech Stop，不設原場繞圈），並支援本地機隊分類目錄掃描與 `isOperationModeUnlocked` 預留接口。
-- [ ] **登機證統一視覺長度與落地中停雙軌休息機制（Issue #24 · Phase 2.5，跨三模式通用）**：`BoardingPassSheet` 固定統一視覺長度（上方固定高度行程條顯示 Layover / Tech Stop）；飛行中維持僅可 `Divert`；落地轉機／加油支援「留機續專注（計入專注）」與「下機休息（不計專注、加油完畢提醒上機、不上機則閒置待命／可換機）」並支援 `FlightTimerService` 背景還原。
-- [ ] **高山／特種航路與軍機任務模式（Issue #20 · Phase 3）**：軍機以真實物理目的地導向為主（時間滑桿依機型速度推薦真實目的地並穿插環台／CAP 等真實任務選項，亦支援任意機場輸入）；Card 2 省略班表與選位；高山走廊繞飛與升限門檻校驗。
-- [ ] **新機隊 WebP 側視圖分類目錄化與分批補圖（延續 #18）**：於 `assets/aircraft/` 建立 `commercial/`、`private/`、`military/fighter/`、`military/transport/` 分類儲存，統一交付 `820 × 240` 透明 WebP `q=90`（軍機零國徽）。
-- [ ] **未來成長與商業化機制預留（Pilot Rating 等級升級 × Seat 31F Pro 付費解鎖）**：後續另開獨立 Issue 設計「飛行時數晉升機長執照解鎖私人包機／軍機、或透過 Seat 31F Pro 付費立即全開（未解鎖仍可於機棚預覽真機，不破壞專注氛圍）」。現階段 `#19 / #20` 三模式預設全開放，僅預留輕量 `isOperationModeUnlocked(mode)` 判斷接口（預設 `true`）。
+- [ ] **新機隊 WebP 側視圖補圖（Issue #25 Part 1 & Issue #30 Part 2）**：完成分類目錄（`commercial/`、`private/`、`military/fighter/`、`military/transport/`）首批 29 張 WebP 整合（`#25`），後續於 `#30` 補齊剩餘 26 架機型側視圖（`820 × 240` 透明 WebP `q=90`，軍機零國徽）。
+- [ ] **UI 切換與渲染效能優化**：Keep-Alive 分頁容器、`LazyColumn` 列表虛擬化、Logbook 圖表背景執行緒計算與地圖／3D 地球儀視口裁剪與幀迴圈節流。
+- [ ] **未來成長與商業化機制預留（Pilot Rating 等級升級 × Seat 31F Pro 付費解鎖）**：後續另開獨立 Issue 設計「飛行時數晉升機長執照解鎖私人包機／軍機、或透過 Seat 31F Pro 付費立即全開（未解鎖仍可於機棚預覽真機，不破壞專注氛圍）」。現階段三模式預設全開放，僅預留輕量 `isOperationModeUnlocked(mode)` 判斷接口（預設 `true`）。
 - [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。
-- [ ] **核心邏輯微調候選**（PR #3 Review 備忘）：`AnalyticsEngine.filterByPeriod` 補齊 `zoneId` 參數、`buildVisitedAirports` 隔離壞時間戳對 `firstVisitMs` 的污染、`findItineraries` 2-stop 三段聯盟交集判斷。
-- [ ] **發佈準備**：正式 Release 簽章流程、R8/ProGuard 規則驗證、Play Store 上架素材與隱私權設定。
+- [ ] **技術升級與發佈準備（Issue #10A 等）**：正式 Release 簽章流程、R8/ProGuard 規則驗證、Baseline Profile、Compose BOM 升級評估、Play Store 上架素材與隱私權設定。

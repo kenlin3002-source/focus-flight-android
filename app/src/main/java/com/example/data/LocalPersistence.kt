@@ -16,6 +16,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -64,7 +66,8 @@ data class FlightLogEntity(
     val tagColor: String,
     val tagIcon: String,
     val focusScore: Int?,
-    val status: String
+    val status: String,
+    val operationMode: String = OperationMode.COMMERCIAL.id
 )
 
 fun FlightLogEntity.toModel(): FlightLogRecord = FlightLogRecord(
@@ -99,7 +102,8 @@ fun FlightLogEntity.toModel(): FlightLogRecord = FlightLogRecord(
     tagColor = tagColor,
     tagIcon = tagIcon,
     focusScore = focusScore,
-    status = status
+    status = status,
+    operationMode = OperationMode.fromId(operationMode).id
 )
 
 fun FlightLogRecord.toEntity(): FlightLogEntity = FlightLogEntity(
@@ -134,7 +138,8 @@ fun FlightLogRecord.toEntity(): FlightLogEntity = FlightLogEntity(
     tagColor = tagColor,
     tagIcon = tagIcon,
     focusScore = focusScore,
-    status = status
+    status = status,
+    operationMode = OperationMode.fromId(operationMode).id
 )
 
 @Dao
@@ -158,11 +163,19 @@ interface FlightLogDao {
     suspend fun clearAll()
 }
 
-@Database(entities = [FlightLogEntity::class], version = 1, exportSchema = false)
+@Database(entities = [FlightLogEntity::class], version = 2, exportSchema = false)
 abstract class FocusFlightDatabase : RoomDatabase() {
     abstract fun flightLogDao(): FlightLogDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE flight_logs ADD COLUMN operationMode TEXT NOT NULL DEFAULT 'commercial'"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: FocusFlightDatabase? = null
 
@@ -172,7 +185,9 @@ abstract class FocusFlightDatabase : RoomDatabase() {
                     context.applicationContext,
                     FocusFlightDatabase::class.java,
                     "focus_flight_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it }
             }
     }
 }
@@ -373,7 +388,7 @@ object BackupManager {
             currentAirport = currentAirport,
             locationLocked = locationLocked,
             defaultSeat = o["defaultSeat"]?.jsonPrimitive?.content
-                ?: prefs?.get("defaultSeat")?.jsonPrimitive?.content ?: "12A",
+                ?: prefs?.get("defaultSeat")?.jsonPrimitive?.content ?: "31F",
             defaultCabin = o["defaultCabin"]?.jsonPrimitive?.content
                 ?: prefs?.get("defaultCabin")?.jsonPrimitive?.content ?: "ECONOMY",
             autoCabinAudio = o["autoCabinAudio"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
@@ -431,7 +446,7 @@ object BackupManager {
             flightNumber = o["flightNumber"]?.jsonPrimitive?.content ?: "FF 101",
             aircraftCode = o["aircraftCode"]?.jsonPrimitive?.content ?: acObj?.get("code")?.jsonPrimitive?.content ?: "A320",
             aircraftName = o["aircraftName"]?.jsonPrimitive?.content ?: acObj?.get("name")?.jsonPrimitive?.content ?: "Airbus A320neo",
-            seat = (o["seat"]?.jsonPrimitive?.content ?: "12A").take(6),
+            seat = (o["seat"]?.jsonPrimitive?.content ?: "31F").take(6),
             blockDurationMin = (o["blockDurationMin"]?.jsonPrimitive?.intOrNull ?: 60).coerceIn(1, 3000),
             actualWallSec = (o["actualWallSec"]?.jsonPrimitive?.intOrNull ?: 3600).coerceIn(0, 200000),
             distanceKm = (o["distanceKm"]?.jsonPrimitive?.intOrNull ?: 500).coerceIn(0, 45000),
@@ -443,7 +458,8 @@ object BackupManager {
             tagColor = o["tagColor"]?.jsonPrimitive?.content ?: tagObj?.get("color")?.jsonPrimitive?.content ?: "#F2AD84",
             tagIcon = o["tagIcon"]?.jsonPrimitive?.content ?: tagObj?.get("icon")?.jsonPrimitive?.content ?: "target",
             focusScore = o["focusScore"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 100),
-            status = if (o["status"]?.jsonPrimitive?.content == "diverted") "diverted" else "arrived"
+            status = if (o["status"]?.jsonPrimitive?.content == "diverted") "diverted" else "arrived",
+            operationMode = OperationMode.fromId(o["operationMode"]?.jsonPrimitive?.content).id
         )
     }
 }

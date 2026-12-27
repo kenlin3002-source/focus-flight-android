@@ -245,4 +245,121 @@ class LocalPersistenceAndI18nTest {
         assertEquals("程式", Strings.tagDisplayName(AppLang.ZH_HANT, "coding", "Coding"))
         assertEquals("Coding", Strings.tagDisplayName(AppLang.EN, "coding", "程式"))
     }
+
+    @Test
+    fun `FlightLogRecord defaults to 31F and commercial, and Room MIGRATION_1_2 preserves existing rows`() {
+        val sample = FlightLogRecord(
+            id = "fl_def_01",
+            completedAtIso = "2026-12-27T10:00:00Z",
+            originIata = "TPE", originCity = "台北", originLat = 25.08, originLon = 121.23,
+            destIata = "NRT", destCity = "東京", destLat = 35.76, destLon = 140.39,
+            airlineIata = "BR", airlineName = "EVA Air", flightNumber = "BR 198",
+            aircraftCode = "A359", aircraftName = "Airbus A350-900",
+            blockDurationMin = 180, actualWallSec = 10800, distanceKm = 2180, distanceNm = 1177
+        )
+        assertEquals("31F", sample.seat)
+        assertEquals(OperationMode.COMMERCIAL.id, sample.operationMode)
+
+        // Legacy backup JSON missing operationMode and seat parses with 31F / commercial defaults
+        val legacyJson = """
+            {
+              "schemaVersion": 2,
+              "logbook": [
+                {
+                  "id": "fl_legacy_1",
+                  "completedAtIso": "2026-12-20T08:00:00Z",
+                  "originIata": "TPE",
+                  "originCity": "Taipei",
+                  "originLat": 25.08,
+                  "originLon": 121.23,
+                  "destIata": "HKG",
+                  "destCity": "Hong Kong",
+                  "destLat": 22.31,
+                  "destLon": 113.91,
+                  "airlineIata": "CX",
+                  "airlineName": "Cathay Pacific",
+                  "flightNumber": "CX 495",
+                  "aircraftCode": "A359",
+                  "aircraftName": "Airbus A350-900"
+                }
+              ]
+            }
+        """.trimIndent()
+        val (_, legacyLogs) = BackupManager.parseBackupJson(legacyJson)
+        assertEquals(1, legacyLogs.size)
+        assertEquals("31F", legacyLogs.first().seat)
+        assertEquals("commercial", legacyLogs.first().operationMode)
+
+        // Explicit Room MIGRATION_1_2 on a real v1 SQLite table
+        val dbName = "test_migration_1_2.db"
+        context.deleteDatabase(dbName)
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS flight_logs (
+                                id TEXT NOT NULL PRIMARY KEY,
+                                completedAtIso TEXT NOT NULL,
+                                originIata TEXT NOT NULL,
+                                originCity TEXT NOT NULL,
+                                originCountry TEXT NOT NULL,
+                                originLat REAL NOT NULL,
+                                originLon REAL NOT NULL,
+                                destIata TEXT NOT NULL,
+                                destCity TEXT NOT NULL,
+                                destCountry TEXT NOT NULL,
+                                destLat REAL NOT NULL,
+                                destLon REAL NOT NULL,
+                                airlineIata TEXT NOT NULL,
+                                airlineName TEXT NOT NULL,
+                                airlineZh TEXT NOT NULL,
+                                airlineColor TEXT NOT NULL,
+                                flightNumber TEXT NOT NULL,
+                                aircraftCode TEXT NOT NULL,
+                                aircraftName TEXT NOT NULL,
+                                seat TEXT NOT NULL,
+                                blockDurationMin INTEGER NOT NULL,
+                                actualWallSec INTEGER NOT NULL,
+                                distanceKm INTEGER NOT NULL,
+                                distanceNm INTEGER NOT NULL,
+                                speedMode TEXT NOT NULL,
+                                focusGoal TEXT NOT NULL,
+                                goalCompleted INTEGER NOT NULL,
+                                tagId TEXT NOT NULL,
+                                tagName TEXT NOT NULL,
+                                tagColor TEXT NOT NULL,
+                                tagIcon TEXT NOT NULL,
+                                focusScore INTEGER,
+                                status TEXT NOT NULL
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO flight_logs VALUES (
+                                'fl_v1_row', '2026-12-01T10:00:00Z', 'TPE', '台北', 'Taiwan', 25.08, 121.23,
+                                'HND', '東京', 'Japan', 35.55, 139.78, 'CI', 'China Airlines', '中華航空', '#F2AD84',
+                                'CI 220', 'A333', 'Airbus A330-300', '31F', 180, 10800, 2100, 1134, '1:1',
+                                '', 0, 'deep', 'Deep Focus', '#F2AD84', 'target', 90, 'arrived'
+                            )
+                            """.trimIndent()
+                        )
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val sqliteDb = helper.writableDatabase
+        FocusFlightDatabase.MIGRATION_1_2.migrate(sqliteDb)
+        sqliteDb.query("SELECT id, operationMode FROM flight_logs WHERE id = 'fl_v1_row'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("fl_v1_row", cursor.getString(0))
+            assertEquals("commercial", cursor.getString(1))
+        }
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
 }

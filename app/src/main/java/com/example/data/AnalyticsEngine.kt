@@ -165,11 +165,15 @@ object AnalyticsEngine {
         }
     }
 
-    fun filterByPeriod(records: List<FlightLogRecord>, bounds: PeriodBounds): List<FlightLogRecord> {
+    fun filterByPeriod(
+        records: List<FlightLogRecord>,
+        bounds: PeriodBounds,
+        zoneId: ZoneId = zone
+    ): List<FlightLogRecord> {
         val s = bounds.startMs ?: return records
         val e = bounds.endMs ?: return records
         return records.filter { rec ->
-            val ms = parseEpochMsOrNull(rec.completedAtIso) ?: return@filter false
+            val ms = parseEpochMsOrNull(rec.completedAtIso, zoneId) ?: return@filter false
             ms in s until e
         }
     }
@@ -393,7 +397,10 @@ object AnalyticsEngine {
         else -> Strings.t(lang, "analytics.score.0")
     }
 
-    fun buildVisitedAirports(records: List<FlightLogRecord>): List<VisitedAirportStat> {
+    fun buildVisitedAirports(
+        records: List<FlightLogRecord>,
+        zoneId: ZoneId = zone
+    ): List<VisitedAirportStat> {
         data class Acc(
             val iata: String,
             var city: String,
@@ -407,7 +414,8 @@ object AnalyticsEngine {
         )
         val map = LinkedHashMap<String, Acc>()
         for (r in records) {
-            val ms = parseEpochMsOrNull(r.completedAtIso) ?: 0L
+            val ms = parseEpochMsOrNull(r.completedAtIso, zoneId)
+            if (ms == null || ms <= 0L) continue
             val orig = r.originIata.trim().uppercase()
             if (orig.isNotEmpty()) {
                 val o = map.getOrPut(orig) {

@@ -598,7 +598,8 @@ object FlightTimerEngine {
             tagColor = plan.focusTag.color,
             tagIcon = plan.focusTag.icon,
             focusScore = initialScore,
-            status = status
+            status = status,
+            operationMode = plan.operationMode.id
         )
     }
 }

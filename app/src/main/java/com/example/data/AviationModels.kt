@@ -456,7 +456,7 @@ data class FlightLogRecord(
     val flightNumber: String,
     val aircraftCode: String,
     val aircraftName: String,
-    val seat: String = "12A",
+    val seat: String = "31F",
     val blockDurationMin: Int,
     val actualWallSec: Int,
     val distanceKm: Int,
@@ -468,7 +468,8 @@ data class FlightLogRecord(
     val tagColor: String = "#F2AD84",
     val tagIcon: String = "target",
     val focusScore: Int? = null,
-    val status: String = "arrived"
+    val status: String = "arrived",
+    val operationMode: String = OperationMode.COMMERCIAL.id
 )
 
 data class PilotRank(
