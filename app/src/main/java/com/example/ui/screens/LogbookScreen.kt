@@ -571,6 +571,26 @@ fun FlightRecordRow(
     onClick: () -> Unit
 ) {
     val palette = LocalLiquidPalette.current
+    val opMode = remember(record.operationMode, record.airlineIata) {
+        val parsed = OperationMode.fromId(record.operationMode)
+        if (parsed == OperationMode.COMMERCIAL && record.airlineIata.equals(AviationEngine.PRIVATE_CHARTER_IATA, ignoreCase = true)) {
+            OperationMode.CHARTER_PRIVATE
+        } else if (parsed == OperationMode.COMMERCIAL && record.airlineIata.equals(AviationEngine.AIR_FORCE_IATA, ignoreCase = true)) {
+            OperationMode.AIR_FORCE
+        } else {
+            parsed
+        }
+    }
+    val modeLabelKey = when (opMode) {
+        OperationMode.COMMERCIAL -> "logbook.mode.commercial"
+        OperationMode.CHARTER_PRIVATE -> "logbook.mode.private"
+        OperationMode.AIR_FORCE -> "logbook.mode.airForce"
+    }
+    val modeTint = when (opMode) {
+        OperationMode.COMMERCIAL -> palette.textSecondary
+        OperationMode.CHARTER_PRIVATE -> palette.accent
+        OperationMode.AIR_FORCE -> palette.semanticAmber
+    }
     val dateLabel = remember(record.completedAtIso) {
         runCatching {
             Instant.ofEpochMilli(AnalyticsEngine.parseEpochMs(record.completedAtIso))
@@ -593,13 +613,37 @@ fun FlightRecordRow(
                 Text(
                     text = "${record.originIata} → ${record.destIata}",
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.Bold),
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
                     text = record.flightNumber,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                    color = palette.textSecondary
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.tonalFill)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("logbook_mode_badge_${record.id}")
+                ) {
+                    Text(
+                        text = Strings.t(lang, modeLabelKey),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = MonoFont,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = modeTint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 if (record.status == "diverted") {
                     IosBadgePill(Strings.t(lang, "logbook.diverted"), color = palette.semanticAmber)
                 }

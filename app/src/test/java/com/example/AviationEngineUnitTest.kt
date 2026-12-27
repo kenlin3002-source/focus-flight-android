@@ -306,6 +306,22 @@ class AviationEngineUnitTest {
             oneStop.first().legs[0].selectedCarrier,
             oneStop.first().legs[1].selectedCarrier
         )
+
+        // 2-stop 3-leg shared alliance set intersection: legs 1 & 2 share Star + SkyTeam, leg 3 only has SkyTeam
+        val alSky1 = airline("S1", iso = "TW", alliance = "SkyTeam", routeCount = 90)
+        val alSky2 = airline("S2", iso = "JP", alliance = "SkyTeam", routeCount = 90)
+        val dbMultiAlliance = db.copy(
+            airlines = listOf(alTw, alJp, alSky1, alSky2),
+            airlineByIata = listOf(alTw, alJp, alSky1, alSky2).associateBy { it.iata },
+            routes = mapOf(
+                "AAA" to mapOf("HH1" to RouteInfo(60, listOf("TW", "S1"))),
+                "HH1" to mapOf("HH3" to RouteInfo(80, listOf("TW", "S1"))),
+                "HH3" to mapOf("BBB" to RouteInfo(65, listOf("S2")))
+            )
+        )
+        val multiAllianceTwoStop = AviationEngine.findItineraries(dbMultiAlliance, "AAA", "BBB")
+        assertEquals(1, multiAllianceTwoStop.size)
+        assertEquals("SkyTeam", multiAllianceTwoStop.first().sharedAlliance)
     }
 
     // ---------- 5. Featured Destinations: 8h+ Slot Backfill & Sibling Fallback Dedup ----------

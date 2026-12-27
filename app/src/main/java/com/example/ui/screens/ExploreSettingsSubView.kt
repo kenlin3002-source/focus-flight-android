@@ -386,6 +386,20 @@ fun ExploreSettingsSubView(
                     )
                 }
             }
+            if (acc.locationLocked && acc.currentAirport != acc.homeBase) {
+                Text(
+                    text = Strings.t(
+                        lang,
+                        "settings.homeBaseLockedHint",
+                        mapOf("current" to acc.currentAirport)
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted,
+                    modifier = Modifier
+                        .padding(start = 4.dp, top = 6.dp)
+                        .testTag("settings_homebase_locked_hint")
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
             Text(Strings.t(lang, "settings.defaultSeat"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)

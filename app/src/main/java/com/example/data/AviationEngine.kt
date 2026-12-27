@@ -684,7 +684,7 @@ object AviationEngine {
                     totalAirMin = r1.blockMin + r2.blockMin + r3.blockMin,
                     sameCarrier = (c1.first() == c2.first() && c2.first() == c3.first()),
                     viaIatas = listOf(h1.iata, h2.iata),
-                    sharedAlliance = findSharedAlliance(db, c1, c2).takeIf { it.isNotBlank() && it == findSharedAlliance(db, c2, c3) } ?: ""
+                    sharedAlliance = findSharedAlliance(db, c1, c2, c3)
                 )
                 val score = totalBlock - min(50.0, (h1.hubScore + h2.hubScore) * 0.04)
                 twoStops.add(itin to score)
@@ -698,6 +698,27 @@ object AviationEngine {
         for (code in c2) {
             val a = db.airlineByIata[code]?.alliance
             if (!a.isNullOrBlank() && a in set1) return a
+        }
+        return ""
+    }
+
+    private fun findSharedAlliance(
+        db: AviationDatabase,
+        c1: List<String>,
+        c2: List<String>,
+        c3: List<String>
+    ): String {
+        fun alliancesOf(codes: List<String>): Set<String> =
+            codes.mapNotNullTo(LinkedHashSet()) { code ->
+                db.airlineByIata[code]?.alliance?.takeIf { it.isNotBlank() }
+            }
+        val set2 = alliancesOf(c2)
+        val set3 = alliancesOf(c3)
+        for (code in c1) {
+            val alliance = db.airlineByIata[code]?.alliance
+            if (!alliance.isNullOrBlank() && alliance in set2 && alliance in set3) {
+                return alliance
+            }
         }
         return ""
     }

@@ -241,4 +241,43 @@ class AnalyticsEngineUnitTest {
         assertEquals(6, posInfRank.level)
         assertEquals(1.0, posInfRank.progress, 1e-6)
     }
+
+    @Test
+    fun `filterByPeriod honors explicit zoneId and buildVisitedAirports ignores invalid timestamps`() {
+        val taipei = ZoneId.of("Asia/Taipei")
+        val la = ZoneId.of("America/Los_Angeles")
+
+        val taipeiBounds = AnalyticsEngine.getPeriodBounds(
+            AnalyticsPeriod.MONTH, 0, AppLang.EN, LocalDate.of(2026, 12, 15), taipei
+        )
+        val laBounds = AnalyticsEngine.getPeriodBounds(
+            AnalyticsPeriod.MONTH, 0, AppLang.EN, LocalDate.of(2026, 12, 15), la
+        )
+
+        // Offset-less local datetime near Jan 1 boundary belongs to Dec in LA when evaluated in LA,
+        // and to Jan in Taipei when evaluated in Taipei.
+        val localDec31Late = log(id = "dec31_local", iso = "2026-12-31T23:30:00")
+        assertEquals(listOf("dec31_local"), AnalyticsEngine.filterByPeriod(listOf(localDec31Late), taipeiBounds, taipei).map { it.id })
+        assertEquals(listOf("dec31_local"), AnalyticsEngine.filterByPeriod(listOf(localDec31Late), laBounds, la).map { it.id })
+        // Evaluated in Taipei (UTC+8), 2026-12-31T23:30+08:00 is 2026-12-31T07:30-08:00 (still Dec in LA),
+        // whereas 2027-01-01T02:00 (no offset) interpreted in LA is Jan 2027 (excluded from LA Dec bounds),
+        // and interpreted in Taipei is 2026-12-31T10:00-08:00 (included in LA Dec bounds).
+        val jan1EarlyLocal = log(id = "jan1_early", iso = "2027-01-01T02:00:00")
+        assertTrue(AnalyticsEngine.filterByPeriod(listOf(jan1EarlyLocal), laBounds, la).isEmpty())
+        assertEquals(listOf("jan1_early"), AnalyticsEngine.filterByPeriod(listOf(jan1EarlyLocal), laBounds, taipei).map { it.id })
+
+        // Invalid, blank, epoch-0, and negative timestamps must not pollute visited airports
+        val mixed = listOf(
+            log(id = "bad1", iso = "not-a-date", originIata = "BAD", destIata = "NRT"),
+            log(id = "bad2", iso = "", originIata = "EMP", destIata = "NRT"),
+            log(id = "bad3", iso = "1970-01-01T00:00:00Z", originIata = "ZER", destIata = "NRT"),
+            log(id = "bad4", iso = "1969-12-31T23:00:00Z", originIata = "NEG", destIata = "NRT"),
+            log(id = "ok1", iso = "2026-12-20T10:00:00Z", originIata = "TPE", destIata = "NRT")
+        )
+        val visited = AnalyticsEngine.buildVisitedAirports(mixed, ZoneId.of("UTC"))
+        assertEquals(setOf("TPE", "NRT"), visited.map { it.iata }.toSet())
+        val nrt = visited.first { it.iata == "NRT" }
+        assertEquals(1, nrt.visits)
+        assertTrue("firstVisitMs must not be polluted to 0 or Long.MAX_VALUE", nrt.firstVisitMs > 1_700_000_000_000L && nrt.firstVisitMs < Long.MAX_VALUE)
+    }
 }
