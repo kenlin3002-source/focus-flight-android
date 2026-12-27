@@ -270,21 +270,73 @@ class FleetExpansionModelTest {
         )
         assertEquals(setOf("a359.webp", "b789.png", "g650.webp"), resolvedSet)
 
-        // Direct hot-swap .webp wins over both same-stem .png and fallback alias
+        // Direct hot-swap .webp wins over both same-stem .png and fallback alias; role directory beats root
         val webpDb = baseDb.copy(
             availableAircraftAssets = baseDb.availableAircraftAssets + setOf("a359.webp", "b748.webp", "f16v.webp", "g650.png")
         )
-        assertEquals("file:///android_asset/aircraft/a359.webp", AviationEngine.aircraftAssetPath(webpDb, "A359"))
-        assertEquals("file:///android_asset/aircraft/b748.webp", AviationEngine.aircraftAssetPath(webpDb, "B748"))
+        assertEquals("file:///android_asset/aircraft/commercial/a359.webp", AviationEngine.aircraftAssetPath(webpDb, "A359"))
+        assertEquals("file:///android_asset/aircraft/commercial/b748.webp", AviationEngine.aircraftAssetPath(webpDb, "B748"))
         assertEquals("file:///android_asset/aircraft/f16v.webp", AviationEngine.aircraftAssetPath(webpDb, "F16V"))
-        assertEquals("file:///android_asset/aircraft/g650.png", AviationEngine.aircraftAssetPath(webpDb, "g650"))
+        assertEquals("file:///android_asset/aircraft/private/g650.webp", AviationEngine.aircraftAssetPath(webpDb, "g650"))
 
-        // Every single one of the 55 aircraft safely resolves to an existing bundled asset
+        val roleDirFighterDb = baseDb.copy(
+            availableAircraftAssets = baseDb.availableAircraftAssets + setOf("f16v.webp", "military/fighter/f16v.webp")
+        )
+        assertEquals(
+            "file:///android_asset/aircraft/military/fighter/f16v.webp",
+            AviationEngine.aircraftAssetPath(roleDirFighterDb, "F16V")
+        )
+
+        // All 29 Part 1 categorized WebPs are bundled and resolve directly to their own asset
+        val expectedPart1Webps = mapOf(
+            // Commercial (18)
+            "A320" to "commercial/a320.webp",
+            "A321" to "commercial/a321.webp",
+            "A333" to "commercial/a333.webp",
+            "A339" to "commercial/a339.webp",
+            "A359" to "commercial/a359.webp",
+            "A388" to "commercial/a388.webp",
+            "AT76" to "commercial/at76.webp",
+            "B38M" to "commercial/b38m.webp",
+            "B738" to "commercial/b738.webp",
+            "B748" to "commercial/b748.webp",
+            "B752" to "commercial/b752.webp",
+            "B763" to "commercial/b763.webp",
+            "B77W" to "commercial/b77w.webp",
+            "B789" to "commercial/b789.webp",
+            "BCS3" to "commercial/bcs3.webp",
+            "CRJ9" to "commercial/crj9.webp",
+            "DH8D" to "commercial/dh8d.webp",
+            "E190" to "commercial/e190.webp",
+            // Private (9)
+            "C208" to "private/c208.webp",
+            "C25C" to "private/c25c.webp",
+            "CL35" to "private/cl35.webp",
+            "E55P" to "private/e55p.webp",
+            "G650" to "private/g650.webp",
+            "G700" to "private/g700.webp",
+            "GL7T" to "private/gl7t.webp",
+            "PC12" to "private/pc12.webp",
+            "PC24" to "private/pc24.webp",
+            // Military Fighter (2)
+            "F22" to "military/fighter/f22.webp",
+            "F35A" to "military/fighter/f35a.webp"
+        )
+        assertEquals(29, expectedPart1Webps.size)
+        assertEquals(expectedPart1Webps.values.toSet(), baseDb.availableAircraftAssets)
+        for ((code, expectedRelPath) in expectedPart1Webps) {
+            assertEquals(
+                "file:///android_asset/aircraft/$expectedRelPath",
+                AviationEngine.aircraftAssetPath(baseDb, code)
+            )
+        }
+
+        // Every single one of the 55 aircraft (29 Part 1 + 26 Part 2 fallback) safely resolves to an existing bundled asset
         for (ac in baseDb.aircraftList) {
             val path = AviationEngine.aircraftAssetPath(baseDb, ac.code)
             assertNotNull("Expected non-null asset fallback for ${ac.code}", path)
-            val file = path!!.substringAfterLast('/')
-            assertTrue("Resolved asset $file missing from availableAircraftAssets for ${ac.code}", file in baseDb.availableAircraftAssets)
+            val relPath = path!!.removePrefix("file:///android_asset/aircraft/")
+            assertTrue("Resolved asset $relPath missing from availableAircraftAssets for ${ac.code}", relPath in baseDb.availableAircraftAssets)
         }
 
         // Completely unknown code not in DB still returns null safely
