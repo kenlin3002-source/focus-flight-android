@@ -30,6 +30,8 @@ import com.example.data.*
 import com.example.i18n.AppLang
 import com.example.ui.MainTab
 import com.example.ui.components.*
+import com.example.ui.screens.OnboardingFlowContent
+import com.example.ui.screens.OnboardingStep
 import com.example.ui.theme.*
 
 private val samplePoints = listOf(
@@ -422,6 +424,140 @@ fun Seat31FThemesGalleryPreview() {
                     }
                 }
             }
+        }
+    }
+}
+
+private val sampleOnboardingCatalog = OnboardingGeoCatalog(
+    listOf(
+        OnboardingCountryEntry(
+            id = "Taiwan", iso = "TW", nameEn = "Taiwan", nameZh = "台灣",
+            regionGroup = CountryRegionGroup.EA, featuredRank = 0, isTop100 = true, popularityScore = 900,
+            airports = listOf(
+                OnboardingAirportOption("TPE", "台北", "Taipei", 320, 80),
+                OnboardingAirportOption("TSA", "台北", "Taipei", 120, 22),
+                OnboardingAirportOption("KHH", "高雄", "Kaohsiung", 110, 20),
+                OnboardingAirportOption("RMQ", "台中", "Taichung", 70, 12),
+                OnboardingAirportOption("MZG", "澎湖", "Makung", 40, 6),
+                OnboardingAirportOption("TNN", "台南", "Tainan", 30, 4),
+                OnboardingAirportOption("KNH", "金門", "Kinmen", 25, 4)
+            )
+        ),
+        OnboardingCountryEntry(
+            id = "Japan", iso = "JP", nameEn = "Japan", nameZh = "日本",
+            regionGroup = CountryRegionGroup.EA, featuredRank = 1, isTop100 = true, popularityScore = 2400,
+            airports = listOf(
+                OnboardingAirportOption("NRT", "東京", "Tokyo", 450, 110),
+                OnboardingAirportOption("HND", "東京", "Tokyo", 440, 105),
+                OnboardingAirportOption("KIX", "大阪", "Osaka", 310, 72)
+            )
+        ),
+        OnboardingCountryEntry(
+            id = "South Korea", iso = "KR", nameEn = "South Korea", nameZh = "韓國",
+            regionGroup = CountryRegionGroup.EA, featuredRank = 2, isTop100 = true, popularityScore = 1500,
+            airports = listOf(OnboardingAirportOption("ICN", "首爾", "Seoul", 643, 140))
+        ),
+        OnboardingCountryEntry(
+            id = "Hong Kong", iso = "HK", nameEn = "Hong Kong", nameZh = "香港",
+            regionGroup = CountryRegionGroup.EA, featuredRank = 3, isTop100 = true, popularityScore = 1200,
+            airports = listOf(OnboardingAirportOption("HKG", "香港", "Hong Kong", 590, 130))
+        ),
+        OnboardingCountryEntry(
+            id = "Singapore", iso = "SG", nameEn = "Singapore", nameZh = "新加坡",
+            regionGroup = CountryRegionGroup.SEA, featuredRank = 4, isTop100 = true, popularityScore = 1200,
+            airports = listOf(OnboardingAirportOption("SIN", "新加坡", "Singapore", 645, 140))
+        ),
+        OnboardingCountryEntry(
+            id = "China", iso = "CN", nameEn = "China", nameZh = "中國",
+            regionGroup = CountryRegionGroup.EA, featuredRank = 5, isTop100 = true, popularityScore = 5000,
+            airports = listOf(OnboardingAirportOption("PVG", "上海", "Shanghai", 560, 120))
+        ),
+        OnboardingCountryEntry(
+            id = "United States", iso = "US", nameEn = "United States", nameZh = "美國",
+            regionGroup = CountryRegionGroup.NA, featuredRank = 6, isTop100 = true, popularityScore = 9000,
+            airports = listOf(OnboardingAirportOption("ORD", "芝加哥", "Chicago", 635, 180))
+        ),
+        OnboardingCountryEntry(
+            id = "United Kingdom", iso = "GB", nameEn = "United Kingdom", nameZh = "英國",
+            regionGroup = CountryRegionGroup.EU, featuredRank = 7, isTop100 = true, popularityScore = 3200,
+            airports = listOf(
+                OnboardingAirportOption("LHR", "倫敦", "London", 620, 175),
+                OnboardingAirportOption("LGW", "倫敦", "London", 410, 120),
+                OnboardingAirportOption("MAN", "曼徹斯特", "Manchester", 320, 95),
+                OnboardingAirportOption("STN", "倫敦", "London", 290, 90),
+                OnboardingAirportOption("EDI", "愛丁堡", "Edinburgh", 240, 70),
+                OnboardingAirportOption("LTN", "倫敦", "London", 210, 60),
+                OnboardingAirportOption("BHX", "Birmingham", "Birmingham", 190, 50)
+            )
+        )
+    )
+)
+
+@Preview(name = "Onboarding Step 1 · Sign-In (Noir)", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun OnboardingStep1Preview() {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.DARK) {
+        CockpitBackdrop {
+            OnboardingFlowContent(
+                step = OnboardingStep.SIGN_IN,
+                lang = AppLang.ZH_HANT,
+                isSignedIn = false,
+                isAuthBusy = false,
+                catalog = sampleOnboardingCatalog,
+                passengerName = "",
+                selectedCountryId = "Taiwan",
+                selectedBaseIata = "TPE",
+                selectedTheme = LiquidThemeId.NOIR,
+                selectedSeat = "31F",
+                autoCabinAudio = true,
+                chimeEnabled = true
+            )
+        }
+    }
+}
+
+@Preview(name = "Onboarding Step 2 · Long EN Place Name", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun OnboardingStep2LongNamePreview() {
+    FocusFlightTheme(themeId = LiquidThemeId.NOIR, appearanceMode = AppearanceMode.DARK) {
+        CockpitBackdrop {
+            OnboardingFlowContent(
+                step = OnboardingStep.PASSPORT,
+                lang = AppLang.EN,
+                isSignedIn = true,
+                isAuthBusy = false,
+                catalog = sampleOnboardingCatalog,
+                passengerName = "LIN/ENTING",
+                selectedCountryId = "United Kingdom",
+                selectedBaseIata = "LHR",
+                selectedTheme = LiquidThemeId.NOIR,
+                selectedSeat = "31F",
+                autoCabinAudio = true,
+                chimeEnabled = true
+            )
+        }
+    }
+}
+
+@Preview(name = "Onboarding Step 3 · Cabin Setup (Horizon)", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun OnboardingStep3CabinPreview() {
+    FocusFlightTheme(themeId = LiquidThemeId.HORIZON, appearanceMode = AppearanceMode.DARK) {
+        CockpitBackdrop {
+            OnboardingFlowContent(
+                step = OnboardingStep.CABIN,
+                lang = AppLang.ZH_HANT,
+                isSignedIn = false,
+                isAuthBusy = false,
+                catalog = sampleOnboardingCatalog,
+                passengerName = "LIN/ENTING",
+                selectedCountryId = "Taiwan",
+                selectedBaseIata = "TPE",
+                selectedTheme = LiquidThemeId.HORIZON,
+                selectedSeat = "31F",
+                autoCabinAudio = true,
+                chimeEnabled = true
+            )
         }
     }
 }

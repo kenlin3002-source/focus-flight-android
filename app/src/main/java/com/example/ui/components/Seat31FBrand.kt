@@ -51,10 +51,11 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** Locked Brand Identity V1 colors (docs/BRAND_IDENTITY_V1.md & Issue #7). */
+/** Locked Brand Identity V1 colors (docs/BRAND_IDENTITY_V1.md & Issue #7 / #15). */
 val Seat31FObsidian = Color(0xFF0D0F14)
 val Seat31FInk = Color(0xFFFAF7F4)
 val Seat31FPeach = Color(0xFFF2AD84)
+val Seat31FPeachLight = Color(0xFFD46E3C)
 
 private const val MODE2_MIN_DURATION_SEC = 1.15f
 private const val EXIT_A_DURATION_MS = 560
@@ -135,7 +136,7 @@ fun Seat31FWordmark(
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 17.sp,
     inkColor: Color = LocalLiquidPalette.current.textPrimary,
-    dividerColor: Color = if (LocalLiquidPalette.current.isDark) Seat31FPeach else LocalLiquidPalette.current.accent,
+    dividerColor: Color = if (LocalLiquidPalette.current.isDark) Seat31FPeach else Seat31FPeachLight,
     dividerScaleYProvider: (() -> Float)? = null
 ) {
     val dividerHeight = with(LocalDensity.current) { (fontSize * 0.62f).toDp() }

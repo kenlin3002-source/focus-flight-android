@@ -82,6 +82,7 @@ import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.DispatchScreen
 import com.example.ui.screens.ExploreHubScreen
 import com.example.ui.screens.LogbookScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.DeveloperAboutCard
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
@@ -192,11 +193,12 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
             }
         }
 
-        BackHandler(enabled = !ui.isFlying && ui.activeTab != MainTab.DISPATCH) {
+        BackHandler(enabled = !ui.shouldShowOnboarding && !ui.isFlying && ui.activeTab != MainTab.DISPATCH) {
             vm.selectTab(MainTab.DISPATCH)
         }
 
-        val canBoardNow = !ui.isFlying &&
+        val canBoardNow = !ui.shouldShowOnboarding &&
+            !ui.isFlying &&
             ui.activeTab == MainTab.DISPATCH &&
             ui.dispatch.itineraries.isNotEmpty()
 
@@ -225,29 +227,12 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                             }
                         )
                 ) {
-                    // Edge-to-edge full-screen content layer (flows smoothly behind floating dock!)
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        FocusTopBar(
+                    if (ui.shouldShowOnboarding) {
+                        OnboardingScreen(
                             ui = ui,
-                            onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) },
-                            onBrandLogoPositioned = { topBarLogoBounds = it },
-                            brandLogoAlphaProvider = {
-                                topBarLogoHandoffAlpha(
-                                    isLaunchActive = showLaunchSplash,
-                                    exitProgress = launchExitProgress.value,
-                                    hasTargetBounds = topBarLogoBounds != null,
-                                    isReducedMotion = isReducedMotion
-                                )
-                            },
-                            chromeAlphaProvider = {
-                                if (showLaunchSplash) mainContentExitAlpha(launchExitProgress.value, isReducedMotion) else 1f
-                            }
-                        )
-
-                        Box(
+                            vm = vm,
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                                .fillMaxSize()
                                 .then(
                                     if (showLaunchSplash) {
                                         Modifier.graphicsLayer {
@@ -258,134 +243,171 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     } else {
                                         Modifier
                                     }
-                                ),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            if (ui.isLoadingDb) {
-                                // Native Seat31FLaunchOverlay covers initial chart loading seamlessly.
-                                Spacer(modifier = Modifier.fillMaxSize())
-                            } else {
-                                val constrainedModifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 720.dp)
+                                )
+                        )
+                    } else {
+                        // Edge-to-edge full-screen content layer (flows smoothly behind floating dock!)
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            FocusTopBar(
+                                ui = ui,
+                                onBrandTap = { if (!ui.isFlying) vm.selectTab(MainTab.DISPATCH) },
+                                onBrandLogoPositioned = { topBarLogoBounds = it },
+                                brandLogoAlphaProvider = {
+                                    topBarLogoHandoffAlpha(
+                                        isLaunchActive = showLaunchSplash,
+                                        exitProgress = launchExitProgress.value,
+                                        hasTargetBounds = topBarLogoBounds != null,
+                                        isReducedMotion = isReducedMotion
+                                    )
+                                },
+                                chromeAlphaProvider = {
+                                    if (showLaunchSplash) mainContentExitAlpha(launchExitProgress.value, isReducedMotion) else 1f
+                                }
+                            )
 
-                                if (ui.isFlying) {
-                                    CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (showLaunchSplash) {
+                                            Modifier.graphicsLayer {
+                                                val p = launchExitProgress.value
+                                                alpha = mainContentExitAlpha(p, isReducedMotion)
+                                                translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                if (ui.isLoadingDb) {
+                                    // Native Seat31FLaunchOverlay covers initial chart loading seamlessly.
+                                    Spacer(modifier = Modifier.fillMaxSize())
                                 } else {
-                                    AnimatedContent(
-                                        targetState = ui.activeTab,
-                                        transitionSpec = {
-                                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                                        },
-                                        label = "mainTabTransition"
-                                    ) { tab ->
-                                        when (tab) {
-                                            MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                            MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
-                                            MainTab.EXPLORE -> ExploreHubScreen(
-                                                ui = ui,
-                                                vm = vm,
-                                                onExportJsonClick = {
-                                                    val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
-                                                    exportLauncher.launch("seat31f-backup-$stamp.json")
-                                                },
-                                                onImportMergeClick = {
-                                                    pendingImportReplace = false
-                                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                },
-                                                onImportReplaceClick = {
-                                                    pendingImportReplace = true
-                                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                                },
-                                                onOpenAboutClick = { showAboutModal = true },
-                                                modifier = constrainedModifier
-                                            )
+                                    val constrainedModifier = Modifier
+                                        .fillMaxSize()
+                                        .widthIn(max = 720.dp)
+
+                                    if (ui.isFlying) {
+                                        CockpitScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                    } else {
+                                        AnimatedContent(
+                                            targetState = ui.activeTab,
+                                            transitionSpec = {
+                                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                            },
+                                            label = "mainTabTransition"
+                                        ) { tab ->
+                                            when (tab) {
+                                                MainTab.DISPATCH -> DispatchScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                                MainTab.LOGBOOK -> LogbookScreen(ui = ui, vm = vm, modifier = constrainedModifier)
+                                                MainTab.EXPLORE -> ExploreHubScreen(
+                                                    ui = ui,
+                                                    vm = vm,
+                                                    onExportJsonClick = {
+                                                        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now())
+                                                        exportLauncher.launch("seat31f-backup-$stamp.json")
+                                                    },
+                                                    onImportMergeClick = {
+                                                        pendingImportReplace = false
+                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                    },
+                                                    onImportReplaceClick = {
+                                                        pendingImportReplace = true
+                                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                                    },
+                                                    onOpenAboutClick = { showAboutModal = true },
+                                                    modifier = constrainedModifier
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Soft bottom dissolve scrim + Single-Row iOS 26 Liquid Glass Floating Dock
-                    if (!ui.isFlying) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(106.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.Transparent,
-                                            palette.bgBottom.copy(alpha = if (palette.isDark) 0.72f else 0.76f),
-                                            palette.bgBottom.copy(alpha = if (palette.isDark) 0.94f else 0.95f)
-                                        )
-                                    )
-                                )
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .widthIn(max = 640.dp)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .then(
-                                    if (showLaunchSplash) {
-                                        Modifier.graphicsLayer {
-                                            val p = launchExitProgress.value
-                                            alpha = mainContentExitAlpha(p, isReducedMotion)
-                                            translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IosLiquidFloatingTabBar(
-                                activeTab = ui.activeTab,
-                                logCount = ui.logbook.size,
-                                lang = ui.lang,
-                                onSelectTab = { vm.selectTab(it) },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            AnimatedVisibility(
-                                visible = canBoardNow,
-                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
-                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
-                            ) {
-                                // Decoupled iOS 26 Liquid Glass Action Orb (eliminates heavy double-stacked bottom bar!)
-                                Box(
-                                    modifier = Modifier
-                                        .size(58.dp)
-                                        .shadow(
-                                            elevation = if (palette.isDark) 8.dp else 10.dp,
-                                            shape = CircleShape,
-                                            ambientColor = palette.accent.copy(alpha = 0.35f),
-                                            spotColor = palette.accent.copy(alpha = 0.35f)
-                                        )
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(palette.fabStart, palette.fabMid, palette.fabEnd)
+                        // Soft bottom dissolve scrim + Single-Row iOS 26 Liquid Glass Floating Dock
+                        if (!ui.isFlying) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(106.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                palette.bgBottom.copy(alpha = if (palette.isDark) 0.72f else 0.76f),
+                                                palette.bgBottom.copy(alpha = if (palette.isDark) 0.94f else 0.95f)
                                             )
                                         )
-                                        .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                                        .iosPressClickable { vm.openBoardingPassSheet() }
-                                        .testTag("dispatch_issue_bp_button"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ConfirmationNumber,
-                                        contentDescription = Strings.t(ui.lang, "dispatch.preview.cta"),
-                                        tint = palette.fabInk,
-                                        modifier = Modifier.size(23.dp)
                                     )
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .widthIn(max = 640.dp)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                    .then(
+                                        if (showLaunchSplash) {
+                                            Modifier.graphicsLayer {
+                                                val p = launchExitProgress.value
+                                                alpha = mainContentExitAlpha(p, isReducedMotion)
+                                                translationY = mainContentExitTranslationY(p, launchShiftPx, isReducedMotion)
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IosLiquidFloatingTabBar(
+                                    activeTab = ui.activeTab,
+                                    logCount = ui.logbook.size,
+                                    lang = ui.lang,
+                                    onSelectTab = { vm.selectTab(it) },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                AnimatedVisibility(
+                                    visible = canBoardNow,
+                                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
+                                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f)
+                                ) {
+                                    // Decoupled iOS 26 Liquid Glass Action Orb (eliminates heavy double-stacked bottom bar!)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(58.dp)
+                                            .shadow(
+                                                elevation = if (palette.isDark) 8.dp else 10.dp,
+                                                shape = CircleShape,
+                                                ambientColor = palette.accent.copy(alpha = 0.35f),
+                                                spotColor = palette.accent.copy(alpha = 0.35f)
+                                            )
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(palette.fabStart, palette.fabMid, palette.fabEnd)
+                                                )
+                                            )
+                                            .border(0.85.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                            .iosPressClickable { vm.openBoardingPassSheet() }
+                                            .testTag("dispatch_issue_bp_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ConfirmationNumber,
+                                            contentDescription = Strings.t(ui.lang, "dispatch.preview.cta"),
+                                            tint = palette.fabInk,
+                                            modifier = Modifier.size(23.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -397,7 +419,11 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = if (ui.isFlying) 16.dp else 86.dp, start = 20.dp, end = 20.dp)
+                            .padding(
+                                bottom = if (ui.isFlying || ui.shouldShowOnboarding) 16.dp else 86.dp,
+                                start = 20.dp,
+                                end = 20.dp
+                            )
                     ) { data ->
                         Snackbar(
                             snackbarData = data,
@@ -460,7 +486,7 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                 if (showLaunchSplash) {
                     Seat31FLaunchOverlay(
                         isLoadingDb = ui.isLoadingDb,
-                        targetIconBoundsProvider = { topBarLogoBounds },
+                        targetIconBoundsProvider = { if (ui.shouldShowOnboarding) null else topBarLogoBounds },
                         exitProgressAnimatable = launchExitProgress,
                         isReducedMotion = isReducedMotion,
                         onAnimationFinished = { showLaunchSplash = false }

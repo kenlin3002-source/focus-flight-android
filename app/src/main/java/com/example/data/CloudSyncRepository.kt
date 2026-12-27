@@ -422,6 +422,29 @@ class CloudSyncRepository(context: Context) {
         }
     }
 
+    /**
+     * Read-only probe used during Onboarding Step 1 to determine whether a signed-in Google
+     * account already owns cloud profile data or flight logs (returning user -> skip Step 2 & 3).
+     */
+    suspend fun hasExistingCloudData(uid: String): Result<Boolean> {
+        if (uid.isBlank()) return Result.success(false)
+        val docRef = userDocRef(uid) ?: return Result.success(false)
+        val colRef = flightsColRef(uid) ?: return Result.success(false)
+        val path = "users/$uid"
+        return try {
+            if (docRef.get().await().exists()) {
+                return Result.success(true)
+            }
+            val flightSnap = colRef.limit(1).get().await()
+            Result.success(!flightSnap.isEmpty)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { handleFirestoreError(e, OperationType.GET, path) }
+            Result.failure(e)
+        }
+    }
+
     suspend fun upsertFlightLog(uid: String, record: FlightLogRecord): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
         val col = flightsColRef(uid) ?: return Result.failure(IllegalStateException("Offline build"))

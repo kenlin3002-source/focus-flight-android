@@ -56,3 +56,31 @@
 | **2** | `HORIZON` (`"horizon"`) | `晴空` / `Horizon` | `#0B1018 → #141821` · `#6CC6DC` / `#F2AD84` | `#F5F7FA → #EAF0F4` · `#2386A3` | `"prism"` |
 | **3** | `TITANIUM` (`"titanium"`) | `鈦銀` / `Titanium` | `#090A0C → #13161B` · `#DCE3EE` / `#8FA5C2` | `#F5F6F8 → #E9ECF1` · `#465872` | `"sage"`, `"aurora"` |
 | **4** | `BLUE_HOUR` (`"blue_hour"`) | `暮紫` / `Blue Hour` | `#090A12 → #151423` · `#B8ADF2` / `#E8B7AE` | `#F6F5FA → #ECEAF3` · `#695CB5` | `"twilight"`, `"amber"`, `"sandstone"` |
+
+### 品牌色固定鐵律（不可隨主題變色）
+- 無論使用者切換哪一套主題（`31F Noir` / `Horizon` / `Titanium` / `Blue Hour`），**Option C Logo 裡那顆唯一發亮的蜜桃 `F` 圓點（`#F2AD84`）** 與 **`SEAT | 31F` 標準字中間的極細蜜桃豎線（`#F2AD84`）** 一律維持品牌固定色，**絕不可隨主題強調色（`palette.accent`）變色**（淺色模式下頂多微調明度至 `#D46E3C` 保持可視度，不可變成藍／銀／紫）。
+
+---
+
+## 5. 首次導入與登入體驗定案（3 步精簡版）
+
+> 互動原型參考：`D:\vibecoding-md\Focus-Flight\seat_31f_onboarding_prototype.html`  
+> 顯示時機：僅在首次開啟（`hasCompletedOnboarding == false`）時顯示一次，完成後寫入 DataStore 永不再重複打擾。
+
+1. **Step 1 · 直接登入頁（Sign-In First）**：
+   - 右上角提供即時 `繁中 / EN` 切換，切換後全程（Step 1–3）必須鎖定該語系，不可掉回中文。
+   - 中央為固定品牌色的 Option C 舷窗 Logo ＋ `SEAT | 31F`（Slogan 暫保留待日後定案，可先預留欄位或留空）。
+   - 主按鈕：**使用 Google 帳號繼續**（若 Firestore 偵測到老用戶已有雲端資料，自動還原並**直接跳過 Step 2 & 3 進主畫面**）。
+   - 次按鈕：**以訪客開始**（免登入離線使用）；底部極小低調微字 `支援離線 · 隨時同步` / `Offline-ready · Sync anytime`（9–10sp、32% 不透明度）。
+2. **Step 2 · 飛行護照（`01 · CHECK-IN` / `飛行護照`）**：
+   - 採 **H1 標題風格**（等寬微標 Kicker ＋ 乾淨主標），不放多餘副標題解釋。
+   - 即時預覽的極簡 `SEAT 31F` 飛行護照卡（左側城市／國家採 `Modifier.weight(1f)`＋`maxLines = 1, Ellipsis`，確保長地名如 `London · United Kingdom` 絕不擠壓或推移右側 `SEAT 31F` 徽章）。
+   - 登機姓名輸入欄（Google 登入時自動帶入預設名稱）。
+   - **國家 / 地區選擇**：前 **8** 熱門純淨國名膠囊（`台灣 / 日本 / 韓國 / 香港 / 新加坡 / 中國 / 美國 / 英國`，**無多餘 `TW / JP` 縮寫或系統彩色 Emoji**，採標準官方命名）＋ **`更多 ▾`** **窄版 iOS 獨立懸浮毛玻璃選取條**（寬約 `224dp`、**完全無捲軸拉條**、不佔據下半螢幕；預設列出全球航線最活躍的**前 100 國**——英文依 A–Z、繁中依洲別分組——搜尋欄一打字即可搜尋全 `airports.json` **260 國**與 IATA 代碼）。
+   - **主基地（`HOME BASE`）**：該國最熱門前 6 座純 3 碼等寬 IATA 膠囊（`TPE / TSA / KHH…`）；該國機場超過 6 座時自動顯示機場 **`更多 ▾`**（同款窄版無拉條 iOS 選取條，列出該國全部機場＋搜尋），不超過 6 座（如香港、新加坡）自動隱藏保持極簡。
+3. **Step 3 · 客艙設定（`02 · CABIN` / `客艙設定`）**：
+   - 同採 **H1 標題風格**，零廢話說明文字。
+   - 4 套主題色即時切換（點擊背景立即預覽變色，但品牌 Logo 維持固定蜜桃色不變）。
+   - 預設偏好座位膠囊（預設高亮 `31F`）。
+   - 兩顆極簡音效開關：`機艙白噪音`（`Cabin Ambience`）與 `安全帶提示音`（`Seatbelt Chime`）。
+   - 完成按鈕「登機起飛 / Board Seat 31F」寫入 DataStore 並平滑進入主畫面（Android 13+ 通知權限延後至首次真正起飛時再請求，不在導入頁彈出）。
