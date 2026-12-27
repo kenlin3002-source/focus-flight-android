@@ -366,7 +366,7 @@ fun DispatchScreen(
                 valueRange = 15f..1200f,
                 stepSize = 5f,
                 onValueChange = { vm.setDurationTarget(it.roundToInt()) },
-                leadingLabel = "15m",
+                leadingLabel = null,
                 trailingLabel = AviationEngine.formatDurationCompact(d.durationTargetMin),
                 tickCount = 8,
                 modifier = Modifier.testTag("dispatch_duration_slider")
@@ -672,7 +672,7 @@ fun DispatchScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
@@ -685,7 +685,9 @@ fun DispatchScreen(
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = missionSub,
@@ -710,7 +712,9 @@ fun DispatchScreen(
                         Spacer(Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
                         ) {
                             LiquidTonalSurface(
                                 selected = !d.preferAar,
@@ -796,7 +800,7 @@ fun DispatchScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
@@ -809,7 +813,9 @@ fun DispatchScreen(
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (selectedItin.isTechStop) {
