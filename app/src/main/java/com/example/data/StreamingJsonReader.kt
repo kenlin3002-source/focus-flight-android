@@ -34,7 +34,7 @@ internal class ShortAsciiStringCache(initialPowerOfTwo: Int = 256) {
         }
     }
 
-    fun getOrCreateFromChars(packedKey: Int, chars: CharArray, len: Int): String {
+    fun getOrCreateFromString(packedKey: Int, value: String): String {
         var slot = mix(packedKey) and mask
         while (true) {
             val k = keys[slot]
@@ -42,11 +42,10 @@ internal class ShortAsciiStringCache(initialPowerOfTwo: Int = 256) {
                 return values[slot]!!
             }
             if (k == 0) {
-                val created = String(chars, 0, len)
                 keys[slot] = packedKey
-                values[slot] = created
+                values[slot] = value
                 if (++size >= threshold) rehash()
-                return created
+                return value
             }
             slot = (slot + 1) and mask
         }
@@ -123,6 +122,12 @@ internal class StreamingJsonReader(
     private fun nextByte(): Int {
         if (pos >= limit && !fillBuffer()) return -1
         return buf[pos++].toInt() and 0xFF
+    }
+
+    private fun requireByte(): Int {
+        val b = nextByte()
+        if (b == -1) throw EOFException("Unterminated JSON string")
+        return b
     }
 
     private fun peekNonWhitespace(): Int {
@@ -370,7 +375,7 @@ internal class StreamingJsonReader(
                 key = key or (ch shl (i shl 3))
             }
             if (allAscii) {
-                return shortCache.getOrCreateFromChars(key, strBuf, s.length)
+                return shortCache.getOrCreateFromString(key, s)
             }
         }
         if (fallbackPool != null) {
@@ -421,7 +426,7 @@ internal class StreamingJsonReader(
                 return String(strBuf, 0, outLen)
             }
             if (b == '\\'.code) {
-                val esc = nextByte()
+                val esc = requireByte()
                 val ch = when (esc) {
                     '"'.code -> '"'
                     '\\'.code -> '\\'
@@ -440,18 +445,18 @@ internal class StreamingJsonReader(
                 ensureStrCap(outLen + 1)
                 strBuf[outLen++] = b.toChar()
             } else if ((b and 0xE0) == 0xC0) {
-                val b2 = nextByte()
+                val b2 = requireByte()
                 ensureStrCap(outLen + 1)
                 strBuf[outLen++] = (((b and 0x1F) shl 6) or (b2 and 0x3F)).toChar()
             } else if ((b and 0xF0) == 0xE0) {
-                val b2 = nextByte()
-                val b3 = nextByte()
+                val b2 = requireByte()
+                val b3 = requireByte()
                 ensureStrCap(outLen + 1)
                 strBuf[outLen++] = (((b and 0x0F) shl 12) or ((b2 and 0x3F) shl 6) or (b3 and 0x3F)).toChar()
             } else if ((b and 0xF8) == 0xF0) {
-                val b2 = nextByte()
-                val b3 = nextByte()
-                val b4 = nextByte()
+                val b2 = requireByte()
+                val b3 = requireByte()
+                val b4 = requireByte()
                 val cp = ((b and 0x07) shl 18) or ((b2 and 0x3F) shl 12) or ((b3 and 0x3F) shl 6) or (b4 and 0x3F)
                 val adjusted = cp - 0x10000
                 ensureStrCap(outLen + 2)
@@ -464,7 +469,7 @@ internal class StreamingJsonReader(
     private fun readHex4(): Char {
         var value = 0
         repeat(4) {
-            val b = nextByte()
+            val b = requireByte()
             val d = when (b) {
                 in '0'.code..'9'.code -> b - '0'.code
                 in 'a'.code..'f'.code -> b - 'a'.code + 10
@@ -485,8 +490,9 @@ internal class StreamingJsonReader(
             if (b == -1 || b == '"'.code) return
             if (b == '\\'.code) {
                 val esc = nextByte()
+                if (esc == -1) return
                 if (esc == 'u'.code) {
-                    repeat(4) { nextByte() }
+                    repeat(4) { if (nextByte() == -1) return }
                 }
             }
         }
@@ -501,8 +507,16 @@ internal class StreamingJsonReader(
         }
         var result = 0L
         var digits = 0
+        var overflow = false
         while (c in '0'.code..'9'.code) {
-            result = result * 10 + (c - '0'.code)
+            val d = c - '0'.code
+            if (!overflow) {
+                if (result > (Long.MAX_VALUE - d) / 10L) {
+                    overflow = true
+                } else {
+                    result = result * 10L + d
+                }
+            }
             digits++
             c = nextByte()
         }
@@ -524,10 +538,11 @@ internal class StreamingJsonReader(
                     break
                 }
             }
+            if (overflow) return default
             return String(strBuf, 0, len).toIntOrNull() ?: default
         }
         if (c != -1) pos--
-        if (digits == 0) return default
+        if (digits == 0 || overflow) return default
         val signed = if (neg) -result else result
         return if (signed in Int.MIN_VALUE..Int.MAX_VALUE) signed.toInt() else default
     }

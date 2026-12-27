@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.EOFException
 
 /**
  * Verifies Issue #9: parallel layered startup loading (Tier 1 core vs Tier 2 deferred map/nav),
@@ -235,6 +236,110 @@ class AviationRepositoryStartupTest {
         assertEquals("", nullStr)
         assertEquals(listOf("TPE", "NRT", "TPE", "LAX"), items)
         assertSame("Expected interned short ASCII strings to share instance", items[0], items[2])
+    }
+
+    @Test
+    fun `StreamingJsonReader interned fallback never leaks stale strBuf bytes`() {
+        // First value forces strBuf to be populated with "ZZZ_STALE"; second value contains raw
+        // control byte (0x09) inside a 3-byte ASCII token, which breaks out of the fast intern loop
+        // and hits readQuotedStringBodyFrom's fast ISO-8859-1 path (without writing strBuf).
+        val json = "[\"ZZZ_STALE\\\"X\", \"A\tB\", \"TPE\", \"\\u0054PE\", \"TPE\"]"
+        val shortCache = ShortAsciiStringCache(16)
+        val out = ArrayList<String>()
+
+        StreamingJsonReader(ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)), bufferSize = 64).use { r ->
+            r.beginArray()
+            var first = true
+            while (r.hasNextArrayElement(first)) {
+                first = false
+                out.add(r.nextInternedStringSafe(shortCache))
+            }
+            r.endArray()
+        }
+
+        assertEquals("ZZZ_STALE\"X", out[0])
+        assertEquals("A\tB", out[1])
+        assertEquals("TPE", out[2])
+        assertEquals("TPE", out[3])
+        assertSame("Escaped short ASCII token should reuse interned instance", out[2], out[3])
+        assertSame("Repeated short ASCII token should reuse interned instance", out[2], out[4])
+
+        // Also test short ASCII interning right across tiny buffer boundaries
+        val boundaryJson = """["TPE","NRT","TPE"]"""
+        val boundaryCache = ShortAsciiStringCache(16)
+        val boundaryOut = ArrayList<String>()
+        StreamingJsonReader(ByteArrayInputStream(boundaryJson.toByteArray(Charsets.UTF_8)), bufferSize = 5).use { r ->
+            r.beginArray()
+            var first = true
+            while (r.hasNextArrayElement(first)) {
+                first = false
+                boundaryOut.add(r.nextInternedStringSafe(boundaryCache))
+            }
+            r.endArray()
+        }
+        assertEquals(listOf("TPE", "NRT", "TPE"), boundaryOut)
+        assertSame(boundaryOut[0], boundaryOut[2])
+    }
+
+    @Test
+    fun `StreamingJsonReader guards readIntDirect against Long wraparound overflow`() {
+        // 18446744073709551658 == 2^64 + 42, which would wrap to 42 without overflow checking
+        val json = """
+            {
+              "wrapTo42": 18446744073709551658,
+              "hugeNeg": -99999999999999999999,
+              "hugeDec": 18446744073709551658.5,
+              "minInt": -2147483648,
+              "maxInt": 2147483647,
+              "overMax": 2147483648,
+              "after": 77
+            }
+        """.trimIndent()
+
+        val values = HashMap<String, Int>()
+        StreamingJsonReader(ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)), bufferSize = 16).use { r ->
+            r.beginObject()
+            var first = true
+            while (r.hasNextObjectEntry(first)) {
+                first = false
+                val k = r.nextName()
+                values[k] = r.nextIntSafe(-1)
+            }
+            r.endObject()
+        }
+
+        assertEquals(-1, values["wrapTo42"])
+        assertEquals(-1, values["hugeNeg"])
+        assertEquals(-1, values["hugeDec"])
+        assertEquals(Int.MIN_VALUE, values["minInt"])
+        assertEquals(Int.MAX_VALUE, values["maxInt"])
+        assertEquals(-1, values["overMax"])
+        assertEquals(77, values["after"])
+    }
+
+    @Test
+    fun `StreamingJsonReader throws EOFException on truncated escape or UTF-8 sequence`() {
+        val truncatedPayloads = listOf(
+            """{"a":"\u12""".toByteArray(Charsets.UTF_8),
+            "{\"a\":\"abc\\".toByteArray(Charsets.UTF_8), // ends immediately after '\'
+            byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'a'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xE4.toByte(), 0xB8.toByte()),
+            byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'a'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xF0.toByte(), 0x9F.toByte(), 0x98.toByte())
+        )
+
+        for (payload in truncatedPayloads) {
+            try {
+                StreamingJsonReader(ByteArrayInputStream(payload), bufferSize = 16).use { r ->
+                    r.beginObject()
+                    if (r.hasNextObjectEntry(true)) {
+                        r.nextName()
+                        r.nextStringSafe()
+                    }
+                }
+                fail("Expected EOFException for truncated JSON payload")
+            } catch (_: EOFException) {
+                // Expected
+            }
+        }
     }
 
     @Test
