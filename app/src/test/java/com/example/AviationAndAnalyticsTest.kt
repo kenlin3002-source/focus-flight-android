@@ -28,7 +28,7 @@ class AviationAndAnalyticsTest {
         assertTrue("Expected >3000 origin routes, got ${db.routes.size}", db.routes.size >= 3000)
         assertTrue("Expected >1500 navaids, got ${db.navaids.size}", db.navaids.size >= 1500)
         assertEquals(55, db.aircraftList.size)
-        assertEquals(26, db.airways.size)
+        assertEquals(35, db.airways.size)
         assertTrue("Expected world coastlines", db.worldPolygons.size >= 200)
         assertNotNull(db.airportByIata["TPE"])
         assertNotNull(db.airportByIata["NRT"])

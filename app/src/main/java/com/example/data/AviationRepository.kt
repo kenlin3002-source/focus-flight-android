@@ -575,7 +575,7 @@ class AviationRepository(private val context: Context) {
 
     private fun parseAirwaysStream(): List<PublishedAirway> =
         withStreamReader("data/airways.json", bufferBytes = 16 * 1024) { reader ->
-            val result = ArrayList<PublishedAirway>(32)
+            val result = ArrayList<PublishedAirway>(48)
 
             reader.beginArray()
             var firstRow = true
@@ -589,6 +589,8 @@ class AviationRepository(private val context: Context) {
                 var windMin = 0
                 var desc = ""
                 var descEn = ""
+                var minCruiseAltFt = 0
+                var airspaceTag = AirwayCorridor.TAG_STANDARD
                 var waypoints: List<Waypoint> = emptyList()
 
                 reader.beginObject()
@@ -604,6 +606,8 @@ class AviationRepository(private val context: Context) {
                         "windMin" -> windMin = reader.nextIntSafe(0)
                         "desc" -> desc = reader.nextStringSafe()
                         "descEn" -> descEn = reader.nextStringSafe()
+                        "minCruiseAltFt" -> minCruiseAltFt = reader.nextIntSafe(0).coerceAtLeast(0)
+                        "airspaceTag" -> airspaceTag = AirwayCorridor.normalizeAirspaceTag(reader.nextStringSafe())
                         "waypoints" -> {
                             val wpts = ArrayList<Waypoint>(8)
                             reader.beginArray()
@@ -661,7 +665,9 @@ class AviationRepository(private val context: Context) {
                         windMin = windMin,
                         desc = desc,
                         descEn = descEn,
-                        waypoints = waypoints
+                        waypoints = waypoints,
+                        minCruiseAltFt = minCruiseAltFt,
+                        airspaceTag = airspaceTag
                     )
                 )
             }

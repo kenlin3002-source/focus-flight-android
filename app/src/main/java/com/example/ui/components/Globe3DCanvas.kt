@@ -83,10 +83,20 @@ fun Globe3DCanvas(
         List(70) { Triple(rng.nextFloat(), rng.nextFloat(), 0.28f + rng.nextFloat() * 0.62f) }
     }
 
-    // Cache great-circle samples & bidirectional route dedupe outside draw pass
+    // Cache great-circle samples & bidirectional route dedupe (plus closed-loop rings for military missions)
     val cachedArcs = remember(flights) {
         val seen = HashSet<String>()
         flights.mapNotNull { r ->
+            if (r.originIata == r.destIata) {
+                val loopKey = "${r.originIata}-LOOP-${r.distanceKm / 100}"
+                if (!seen.add(loopKey)) return@mapNotNull null
+                val radiusKm = (r.distanceKm / (2.0 * PI)).coerceIn(85.0, 420.0)
+                val samples = (0..32).map { i ->
+                    val brg = (i.toDouble() / 32.0) * 360.0
+                    AviationEngine.offsetPoint(r.originLat, r.originLon, brg, radiusKm)
+                }
+                return@mapNotNull samples to 0.03f
+            }
             val key = if (r.originIata < r.destIata) "${r.originIata}-${r.destIata}" else "${r.destIata}-${r.originIata}"
             if (!seen.add(key)) return@mapNotNull null
             val samples = AviationEngine.sampleGreatCircle(r.originLat, r.originLon, r.destLat, r.destLon, 32)

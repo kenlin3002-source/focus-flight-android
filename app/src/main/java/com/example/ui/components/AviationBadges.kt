@@ -81,6 +81,9 @@ fun AirlineLogoBadge(
             airlineIata.equals(com.example.data.AviationEngine.PRIVATE_CHARTER_IATA, ignoreCase = true) -> {
                 MonogramFallback("PVT", size, accent, palette.isDark)
             }
+            airlineIata.equals(com.example.data.AviationEngine.AIR_FORCE_IATA, ignoreCase = true) -> {
+                MonogramFallback("MIL", size, accent, palette.isDark)
+            }
             vectorRes != null -> {
                 Image(
                     painter = painterResource(id = vectorRes),

@@ -184,7 +184,8 @@ object FlightTimerEngine {
             if (initialExecState != FlightExecutionState.FLYING) snapshot.plans[safeStartLeg].dest.iata else ""
         }
         val initialStopIsTech = if (snapshot.groundStopAirportIata.isBlank() && initialExecState != FlightExecutionState.FLYING) {
-            snapshot.plans[safeStartLeg].isTechStopLeg || snapshot.plans[safeStartLeg].operationMode == OperationMode.CHARTER_PRIVATE
+            val startPlan = snapshot.plans[safeStartLeg]
+            startPlan.isTechStopLeg || startPlan.operationMode == OperationMode.CHARTER_PRIVATE || startPlan.operationMode == OperationMode.AIR_FORCE
         } else {
             snapshot.groundStopIsTechStop
         }
@@ -423,7 +424,7 @@ object FlightTimerEngine {
                             transitRem = layoverSec
                             transitTot = layoverSec
                             stopAirport = plan.dest.iata
-                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
+                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE || plan.operationMode == OperationMode.AIR_FORCE
                             continue
                         } else {
                             elapsedSec = legTotal
@@ -461,7 +462,7 @@ object FlightTimerEngine {
                             transitRem = layoverSec
                             transitTot = layoverSec
                             stopAirport = plan.dest.iata
-                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE
+                            stopIsTech = plan.isTechStopLeg || plan.operationMode == OperationMode.CHARTER_PRIVATE || plan.operationMode == OperationMode.AIR_FORCE
                         } else {
                             finalArrived = true
                             finalArrivedAtEpochMs = timestampAtConsumed(consumedSec)
