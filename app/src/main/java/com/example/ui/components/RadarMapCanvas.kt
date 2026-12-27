@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -73,30 +74,40 @@ fun RadarMapCanvas(
         corridors.firstOrNull { it.id == activeCorridorId } ?: corridors.firstOrNull()
     }
 
-    val defaultCenter = remember(corridors, activeCorridorId, logbookRoutes, visitedAirports) {
-        computeBounds(activeCorridor, logbookRoutes, visitedAirports)
+    var canvasWidthPx by remember { mutableFloatStateOf(0f) }
+    var canvasHeightPx by remember { mutableFloatStateOf(0f) }
+    val aspectRatio = if (canvasWidthPx > 1f && canvasHeightPx > 1f) {
+        (canvasHeightPx / canvasWidthPx).toDouble().coerceIn(0.35, 1.5)
+    } else 0.56
+
+    val defaultCenter = remember(corridors, activeCorridorId, logbookRoutes, visitedAirports, aspectRatio) {
+        computeBounds(activeCorridor, logbookRoutes, visitedAirports, aspectRatio)
     }
 
     var zoom by remember(defaultCenter) { mutableFloatStateOf(defaultCenter.zoom) }
     var centerLon by remember(defaultCenter) { mutableDoubleStateOf(defaultCenter.lon) }
     var centerLat by remember(defaultCenter) { mutableDoubleStateOf(defaultCenter.lat) }
 
+    fun applyClampedViewport(nextLon: Double, nextLat: Double, nextZoom: Float) {
+        val minZoom = minZoomForAspect(aspectRatio)
+        val clampedZoom = nextZoom.coerceIn(minZoom, 18f)
+        zoom = clampedZoom
+        centerLon = wrapLon(nextLon)
+        centerLat = clampCenterLat(nextLat, clampedZoom, aspectRatio)
+    }
+
     // Focus selected visited airport when tapped
     LaunchedEffect(focusedAirportIata, visitedAirports) {
         val target = focusedAirportIata?.let { code -> visitedAirports.firstOrNull { it.iata == code } }
         if (target != null) {
-            centerLon = target.lon
-            centerLat = target.lat
-            zoom = max(zoom, 3.2f)
+            applyClampedViewport(target.lon, target.lat, max(zoom, 3.2f))
         }
     }
 
     // Auto-follow live aircraft camera
     LaunchedEffect(autoFollow, telemetry?.lat, telemetry?.lon) {
         if (autoFollow && telemetry != null) {
-            centerLon = telemetry.lon
-            centerLat = telemetry.lat
-            if (zoom < 3.6f) zoom = 4.2f
+            applyClampedViewport(telemetry.lon, telemetry.lat, if (zoom < 3.6f) 4.2f else zoom)
         }
     }
 
@@ -133,14 +144,25 @@ fun RadarMapCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(defaultCenter, allowSingleFingerPan) {
+                .onSizeChanged { sz ->
+                    canvasWidthPx = sz.width.toFloat()
+                    canvasHeightPx = sz.height.toFloat()
+                }
+                .pointerInput(defaultCenter, allowSingleFingerPan, aspectRatio) {
+                    fun applyGesture(pan: Offset, gestureZoom: Float) {
+                        val minZoom = minZoomForAspect(aspectRatio)
+                        val newZoom = (zoom * gestureZoom).coerceIn(minZoom, 18f)
+                        val scale = (size.width / 360.0) * newZoom
+                        val nextLon = wrapLon(centerLon - pan.x / scale)
+                        val nextMercY = mercYDeg(centerLat) + (pan.y / scale)
+                        val nextLat = clampCenterLat(invMercYDeg(nextMercY), newZoom, aspectRatio)
+                        zoom = newZoom
+                        centerLon = nextLon
+                        centerLat = nextLat
+                    }
                     if (allowSingleFingerPan) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
-                            val newZoom = (zoom * gestureZoom).coerceIn(0.9f, 18f)
-                            zoom = newZoom
-                            val scale = (size.width / 360.0) * zoom
-                            centerLon = wrapLon(centerLon - pan.x / scale)
-                            centerLat = (centerLat + pan.y / (scale * 1.15)).coerceIn(-75.0, 75.0)
+                            applyGesture(pan, gestureZoom)
                         }
                     } else {
                         // In scrollable containers (e.g. DispatchScreen), only intercept 2-finger pinch/pan
@@ -154,11 +176,7 @@ fun RadarMapCanvas(
                                     val zoomChange = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     if (zoomChange != 1f || pan != Offset.Zero) {
-                                        val newZoom = (zoom * zoomChange).coerceIn(0.9f, 18f)
-                                        zoom = newZoom
-                                        val scale = (size.width / 360.0) * zoom
-                                        centerLon = wrapLon(centerLon - pan.x / scale)
-                                        centerLat = (centerLat + pan.y / (scale * 1.15)).coerceIn(-75.0, 75.0)
+                                        applyGesture(pan, zoomChange)
                                         event.changes.forEach { it.consume() }
                                     }
                                 }
@@ -295,12 +313,14 @@ fun RadarMapCanvas(
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                MapControlButton(Icons.Rounded.Add, "Zoom in") { zoom = (zoom * 1.38f).coerceAtMost(18f) }
-                MapControlButton(Icons.Rounded.Remove, "Zoom out") { zoom = (zoom / 1.38f).coerceAtLeast(0.9f) }
+                MapControlButton(Icons.Rounded.Add, "Zoom in") {
+                    applyClampedViewport(centerLon, centerLat, zoom * 1.38f)
+                }
+                MapControlButton(Icons.Rounded.Remove, "Zoom out") {
+                    applyClampedViewport(centerLon, centerLat, zoom / 1.38f)
+                }
                 MapControlButton(Icons.Rounded.CenterFocusStrong, "Fit") {
-                    centerLon = defaultCenter.lon
-                    centerLat = defaultCenter.lat
-                    zoom = defaultCenter.zoom
+                    applyClampedViewport(defaultCenter.lon, defaultCenter.lat, defaultCenter.zoom)
                 }
                 if (onToggleAutoFollow != null) {
                     MapControlButton(
@@ -422,10 +442,61 @@ private fun invMercYDeg(my: Double): Double {
     return Math.toDegrees(2.0 * atan(exp(rad)) - PI / 2.0)
 }
 
+private const val MAX_MERC_LAT = 80.0
+private val MAX_WORLD_MERC_Y: Double = mercYDeg(MAX_MERC_LAT)
+
+private fun minZoomForAspect(aspectRatio: Double): Float {
+    // Ensure the rendered world map (-80°..+80° lat) always covers the full canvas height and width
+    val minForHeight = (aspectRatio * 360.0) / (2.0 * MAX_WORLD_MERC_Y)
+    return max(1.0f, minForHeight.toFloat())
+}
+
+private fun clampCenterLat(latDeg: Double, zoom: Float, aspectRatio: Double): Double {
+    val safeZoom = zoom.coerceAtLeast(1.0f).toDouble()
+    val halfVisibleMercY = (aspectRatio * 180.0) / safeZoom
+    val maxCenterMercY = (MAX_WORLD_MERC_Y - halfVisibleMercY).coerceAtLeast(0.0)
+    val clampedMercY = mercYDeg(latDeg).coerceIn(-maxCenterMercY, maxCenterMercY)
+    return invMercYDeg(clampedMercY)
+}
+
+/**
+ * Computes the minimal-span bounding arc (center longitude & angular width in degrees)
+ * across the 360° circle, handling date-line crossings and closed loops of any radius
+ * without bias from uneven waypoint density.
+ */
+private fun computeMinimalLonArc(lons: List<Double>): Pair<Double, Double> {
+    if (lons.isEmpty()) return 121.5 to 20.0
+    val normalized = lons.map { ((it % 360.0) + 360.0) % 360.0 }.sorted()
+    if (normalized.size == 1) return wrapLon(normalized.first()) to 0.0
+
+    var largestGap = -1.0
+    var gapStartIdx = 0
+    for (i in 0 until normalized.size - 1) {
+        val gap = normalized[i + 1] - normalized[i]
+        if (gap > largestGap) {
+            largestGap = gap
+            gapStartIdx = i
+        }
+    }
+    val wrapGap = (normalized.first() + 360.0) - normalized.last()
+    val arcStart: Double
+    val arcSpan: Double
+    if (wrapGap >= largestGap) {
+        arcStart = normalized.first()
+        arcSpan = normalized.last() - normalized.first()
+    } else {
+        arcStart = normalized[gapStartIdx + 1]
+        arcSpan = 360.0 - largestGap
+    }
+    val center = wrapLon(arcStart + arcSpan / 2.0)
+    return center to arcSpan
+}
+
 private fun computeBounds(
     corridor: AirwayCorridor?,
     logs: List<FlightLogRecord>,
-    visited: List<VisitedAirportStat>
+    visited: List<VisitedAirportStat>,
+    aspectRatio: Double = 0.56
 ): MapViewport {
     val lats = ArrayList<Double>()
     val lons = ArrayList<Double>()
@@ -445,22 +516,20 @@ private fun computeBounds(
     val maxLat = lats.max()
     val minMerc = mercYDeg(minLat)
     val maxMerc = mercYDeg(maxLat)
-    val cLat = invMercYDeg((minMerc + maxMerc) / 2.0).coerceIn(-68.0, 68.0)
-    val sinSum = lons.sumOf { sin(Math.toRadians(it)) }
-    val cosSum = lons.sumOf { cos(Math.toRadians(it)) }
-    val cLon = Math.toDegrees(atan2(sinSum, cosSum))
+    val (cLon, rawLonSpan) = computeMinimalLonArc(lons)
 
-    var maxDLon = if (corridor?.isClosedLoop == true) 2.2 else 12.0
-    for (lon in lons) {
-        var d = abs(lon - cLon)
-        if (d > 180.0) d = 360.0 - d
-        if (d * 2.0 > maxDLon) maxDLon = d * 2.0
-    }
-    val minMercSpan = if (corridor?.isClosedLoop == true) 2.6 else 10.0
-    val spanMerc = max(minMercSpan, maxMerc - minMerc)
-    val span = max(maxDLon, spanMerc * 1.55)
+    val minLonSpan = if (corridor?.isClosedLoop == true) 2.8 else 12.0
+    val minMercSpan = if (corridor?.isClosedLoop == true) 2.8 else 10.0
+    val lonSpan = max(minLonSpan, rawLonSpan)
+    val mercSpan = max(minMercSpan, maxMerc - minMerc)
+
+    // Exact zoom fitting both longitude width (74% of canvas width) and Mercator-Y height (68% of canvas height)
+    val zoomForLon = (360.0 * 0.74) / lonSpan
+    val zoomForLat = (360.0 * aspectRatio * 0.68) / mercSpan
+    val minZoom = minZoomForAspect(aspectRatio)
     val maxZoom = if (corridor?.isClosedLoop == true) 12.0f else 7.5f
-    val z = (240.0 / span).toFloat().coerceIn(1.05f, maxZoom)
+    val z = min(zoomForLon, zoomForLat).toFloat().coerceIn(minZoom, maxZoom)
+    val cLat = clampCenterLat(invMercYDeg((minMerc + maxMerc) / 2.0), z, aspectRatio)
     return MapViewport(cLon, cLat, z)
 }
 
