@@ -271,23 +271,27 @@ class FleetExpansionModelTest {
         assertEquals(setOf("a359.webp", "b789.png", "g650.webp"), resolvedSet)
 
         // Direct hot-swap .webp wins over both same-stem .png and fallback alias; role directory beats root
-        val webpDb = baseDb.copy(
-            availableAircraftAssets = baseDb.availableAircraftAssets + setOf("a359.webp", "b748.webp", "f16v.webp", "g650.png")
+        val syntheticWebpSet = setOf(
+            "a359.webp", "commercial/a359.webp",
+            "commercial/b748.webp",
+            "f16v.webp",
+            "g650.png", "private/g650.webp"
         )
+        val webpDb = baseDb.copy(availableAircraftAssets = syntheticWebpSet)
         assertEquals("file:///android_asset/aircraft/commercial/a359.webp", AviationEngine.aircraftAssetPath(webpDb, "A359"))
         assertEquals("file:///android_asset/aircraft/commercial/b748.webp", AviationEngine.aircraftAssetPath(webpDb, "B748"))
         assertEquals("file:///android_asset/aircraft/f16v.webp", AviationEngine.aircraftAssetPath(webpDb, "F16V"))
         assertEquals("file:///android_asset/aircraft/private/g650.webp", AviationEngine.aircraftAssetPath(webpDb, "g650"))
 
         val roleDirFighterDb = baseDb.copy(
-            availableAircraftAssets = baseDb.availableAircraftAssets + setOf("f16v.webp", "military/fighter/f16v.webp")
+            availableAircraftAssets = syntheticWebpSet + "military/fighter/f16v.webp"
         )
         assertEquals(
             "file:///android_asset/aircraft/military/fighter/f16v.webp",
             AviationEngine.aircraftAssetPath(roleDirFighterDb, "F16V")
         )
 
-        // All 29 Part 1 categorized WebPs are bundled and resolve directly to their own asset
+        // Part 1 (29) + Part 2 (23) = 52 categorized WebPs are bundled and resolve directly to their own asset
         val expectedPart1Webps = mapOf(
             // Commercial (18)
             "A320" to "commercial/a320.webp",
@@ -308,7 +312,7 @@ class FleetExpansionModelTest {
             "CRJ9" to "commercial/crj9.webp",
             "DH8D" to "commercial/dh8d.webp",
             "E190" to "commercial/e190.webp",
-            // Private (9)
+            // Private (9 — 9/9 complete)
             "C208" to "private/c208.webp",
             "C25C" to "private/c25c.webp",
             "CL35" to "private/cl35.webp",
@@ -322,16 +326,52 @@ class FleetExpansionModelTest {
             "F22" to "military/fighter/f22.webp",
             "F35A" to "military/fighter/f35a.webp"
         )
+        val expectedPart2Webps = mapOf(
+            // Military Fighter (4 -> 6/6 complete)
+            "EUFI" to "military/fighter/eufi.webp",
+            "F15E" to "military/fighter/f15e.webp",
+            "F16V" to "military/fighter/f16v.webp",
+            "RFAL" to "military/fighter/rfal.webp",
+            // Military Transport (4 -> 4/4 complete)
+            "A400" to "military/transport/a400.webp",
+            "C130" to "military/transport/c130.webp",
+            "C17" to "military/transport/c17.webp",
+            "C5M" to "military/transport/c5m.webp",
+            // Commercial (15 -> 33/36; remaining 3 B78X/A35K/B772 reserved for Issue #40)
+            "A319" to "commercial/a319.webp",
+            "A321XLR" to "commercial/a321xlr.webp",
+            "A332" to "commercial/a332.webp",
+            "A338" to "commercial/a338.webp",
+            "A346" to "commercial/a346.webp",
+            "AT46" to "commercial/at46.webp",
+            "B737" to "commercial/b737.webp",
+            "B744" to "commercial/b744.webp",
+            "B779" to "commercial/b779.webp",
+            "B77F" to "commercial/b77f.webp",
+            "B788" to "commercial/b788.webp",
+            "C919" to "commercial/c919.webp",
+            "DHC6" to "commercial/dhc6.webp",
+            "E175" to "commercial/e175.webp",
+            "E195" to "commercial/e195.webp"
+        )
         assertEquals(29, expectedPart1Webps.size)
-        assertEquals(expectedPart1Webps.values.toSet(), baseDb.availableAircraftAssets)
-        for ((code, expectedRelPath) in expectedPart1Webps) {
+        assertEquals(23, expectedPart2Webps.size)
+        val expectedBundledWebps = expectedPart1Webps + expectedPart2Webps
+        assertEquals(52, expectedBundledWebps.size)
+        assertEquals(expectedBundledWebps.values.toSet(), baseDb.availableAircraftAssets)
+        for ((code, expectedRelPath) in expectedBundledWebps) {
             assertEquals(
                 "file:///android_asset/aircraft/$expectedRelPath",
                 AviationEngine.aircraftAssetPath(baseDb, code)
             )
         }
 
-        // Every single one of the 55 aircraft (29 Part 1 + 26 Part 2 fallback) safely resolves to an existing bundled asset
+        // Remaining 3 Part 3 aircraft safely fall back to existing commercial WebPs
+        assertEquals("file:///android_asset/aircraft/commercial/b789.webp", AviationEngine.aircraftAssetPath(baseDb, "B78X"))
+        assertEquals("file:///android_asset/aircraft/commercial/a359.webp", AviationEngine.aircraftAssetPath(baseDb, "A35K"))
+        assertEquals("file:///android_asset/aircraft/commercial/b77w.webp", AviationEngine.aircraftAssetPath(baseDb, "B772"))
+
+        // Every single one of the 55 aircraft (52 bundled + 3 Part 3 fallback) safely resolves to an existing bundled asset
         for (ac in baseDb.aircraftList) {
             val path = AviationEngine.aircraftAssetPath(baseDb, ac.code)
             assertNotNull("Expected non-null asset fallback for ${ac.code}", path)
