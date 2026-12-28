@@ -1,6 +1,6 @@
 # Seat 31F — UI 設計憲法（Design System Constitution v1.0）
 
-> **文件地位**：本文件為 **Seat 31F**（母品牌 **ENTING STUDIO**）所有介面排版、尺寸、圓角、字級、間距、元件與互動規範的**最高設計憲法（SSOT）**。  
+> **文件地位**：本文件為 **Seat 31F**（母品牌 **ENTING STUDIO**）所有介面排版、尺寸、圓角、字級、間距、元件與互動規範的**最高設計憲法（SSOT）**。**UI v1.0 現已正式定版（FROZEN）**，未來任何 Agent 或開發者皆不可擅自變更視覺規格。  
 > **與其他文件之位階關係**：
 > 1. [`BRAND_IDENTITY_V1.md`](./BRAND_IDENTITY_V1.md) — **品牌識別憲法**（Logo、Wordmark、4 套色票、啟動動畫），**已鎖定不可更動**。
 > 2. **`DESIGN_SYSTEM_V1.md`（本文件）** — **UI 設計系統憲法**（格線、圓角、字級、元件庫、觸控標準、治理規則）。
@@ -120,6 +120,9 @@
 | **篩選／選擇膠囊** | `DsChip`（封裝 `LiquidTonalSurface`） | 高 `>= 36.dp`、`DsRadius.pill`、Padding `12×8.dp` | 合併 `WalletTagChip`、`OnboardingSelectableChip` |
 | **狀態徽章（不可點）** | `IosBadgePill` | `DsRadius.pill`、Padding `8×4.dp`、`11.sp` Mono | 取代 `AircraftProfileCard` 與 `Logbook` 手刻 `Box(CircleShape)` |
 | **底部彈窗** | `DsBottomSheet`（`ModalBottomSheet` + `IosGlassSheetSurface` + `IosSheetGrabber`） | 頂角 `32.dp`、內容水平邊距 `16.dp` | 修正 `Settings` 國家／主基地裸用 M3 Sheet 的分裂感 |
+| **浮動下拉選單** | `DsFloatingMenu` / `NarrowIosFloatingPopover` | `DsRadius.md (16.dp)`、`sheetBg (96%)`、`0.85.dp` `glassRimStart → glassBorder`、選項 `DsRadius.sm (12.dp)`、高 `>= 40.dp`、選中 `accentSoft` + 右側 `Check`；含搜尋框必備 `.imePadding()` 與 `BackHandler` | 已淘汰 `Dispatch` 裸 M3 `DropdownMenu` 與 `Settings` 重複下拉 Sheet（v1.1） |
+| **液態拉條** | `LiquidGlassFatSlider`（`46.dp` 航電微晶星塵軌道） | 觸控與視覺統一 `46.dp` 真圓膠囊、**軌道內零文字**（讀數上置右側 `IosBadgePill`）；純白霧面水晶膠囊滑塊（`22×30.dp` 固定尺寸，無放大、無橘框、無尾線）；管內 48 顆極細微星塵（`0.65–1.25.dp`）固定於**全軌道世界座標（左疏右密）**做 360° 不規則柔和漂浮，滑塊往前拉時純粹線性揭露（零拉伸／零放大感）；4 級漸進震動回饋；Dispatch 時長採**黃金專注非線性曲線**（1/3=`1h30m`、2/3=`4h`）＋ 7 顆精簡快捷晶片（`30m/1H/2H/4H/8H/12H/20H`）＋ 拖曳防抖 120fps 絲滑 | 統一 Dispatch 時長、Cockpit 音量、Arrival 抵達評分、Logbook 票根評分 4 處拉條（v1.3.1 / #48） |
+| **機棚主卡** | `AircraftProfileCard` | 採 `Column` 自然垂直排版（上排尾號、獨立 `68.dp` 飛機展示區、下排型號與分類），物理隔離零壓字；同心圓角對齊 `DsRadius.md / lg` | 淘汰舊版 `Box(146.dp)` 三層硬疊壓字（v1.3.1 / #53） |
 | **確認對話框** | `DsConfirmDialog`（統一液態玻璃 Dialog） | `DsRadius.xl (28.dp)`、`sheetBg` + `glassRimStart` 邊框 + 膠囊按鈕 | 取代全 App 6 處原生 M3 `AlertDialog` |
 | **主題選擇卡片** | `DsThemeOptionCard` | `DsRadius.md (16.dp)`、高 `54.dp`、色球 `24.dp` | 統一 `Settings` `ThemeOptionPill` 與 `OnboardingThemeCard` |
 | **空狀態卡片** | `DsEmptyStateCard` | 單色線條圖示 + `titleMedium` + `bodySmall` + 可選 `IosPrimaryButton` | 取代 `ExploreAirports` / `ExploreWallet` 單行裸文字 |
@@ -179,4 +182,17 @@
 - **卡片內橫向滑動列 Full-Bleed 統一（`Modifier.dsFullBleedHorizontal()`）**：卡片內所有 `LazyRow` 與 `horizontalScroll` 列延伸至卡片真實左右邊緣並搭配 `16.dp` 靜止對齊，消除硬切邊界；`Dispatch` 出發 ↔ 目的地交換鈕收斂為 `36.dp` `LiquidIconCircle`（釋放左右機場卡空間）。
 - **設定頁地理選擇器與 Onboarding 1:1 統一**：設定頁國家／地區與主基地改為與 Onboarding Step 2 完全一致的熱門 Chips +「更多 ▾」`NarrowIosFloatingPopover`（淘汰重複下拉 Sheet），並補齊 `.imePadding()` 與 `BackHandler`。
 
-*版本：`v1.1` ｜ 制定者：美術／體驗總監 ｜ 狀態：**已完整實裝進 `main`（PR #46 / #47）**並納入 `GEMINI.md` 強制治理條款。*
+---
+
+## 第十章：v1.2 / v1.3 補充修訂紀錄（對應 Issue #48 / #49 / #52 / #53）
+
+- **全 App `46.dp` 航電微晶星塵拉條與黃金專注曲線（v1.3.1 / #48）**：
+  - 保留軌道內零文字原則（讀數上置右側 `IosBadgePill`），視覺軌道加厚至 `46.dp` 真圓玻璃膠囊（去塑膠感）、滑塊升級為固定尺寸 `22×30.dp` 霧面水晶膠囊（末端**不變橘框、不放大、無尾線**）。
+  - 液態漸層填滿區內繪製 48 顆極微細星塵（`0.65–1.25.dp`），採**全軌道固定世界座標（左疏右密）＋ 360° 不規則有機漂浮與明滅**，拖曳時僅隨填滿遮罩線性揭露該位置既有星塵（**零橡皮筋拉伸感、零放大感、絕不單向往後衝**），並搭配 4 級漸進震動回饋。
+  - `DispatchScreen` 專注時長導入**黃金專注非線性曲線**（`0%=15m, 33%=1h30m, 66%=4h, 85%=10h, 100%=20h`，自適應步進 `5m/10m/15m/30m`），下方快捷晶片精簡為 7 顆（`30m / 1H / 2H / 4H / 8H / 12H / 20H`），且拖曳中僅本地更新 UI、鬆手或防抖後才重算航線，確保 120fps 絲滑。
+  - 原型檔留存：`prototypes/seat_31f_slider_lab.html`。
+- **飛行中 `FocusTopBar` 捲動收合與防擠壓同步（#49）**：移除 `MainActivity.kt` 的 `&& !latestIsFlying` 限制，使飛行中頁面上方 `SEAT | 31F` Logo 捲動收合行為與主頁 100% 一致，並鎖定左側品牌區不換行、右側即時飛行藥丸單行省略。
+- **私人包機／軍機真實本地時刻與 `BOARD NOW`（#52）**：移除寫死 `"09:00"`，改依出發機場時區與當下真實時刻計算出發／抵達 ETA，登機證 `BOARD` 欄位顯示 `NOW`。
+- **機棚主卡防撞與全 App 文字防截斷收斂（#53）**：`AircraftProfileCard` 改為 `Column` 物理隔離排版；精簡冗詞與歸位資訊層級，美觀優先不硬塞。
+
+*版本：`v1.3.1`（UI v1.0 正式定版 / FROZEN） ｜ 制定者：美術／體驗總監 ｜ 狀態：**正式定版生效**（納入 `GEMINI.md` 強制治理條款）。*

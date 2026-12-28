@@ -399,14 +399,29 @@ fun CockpitScreen(
                 }
             }
             if (af.cabinAudioOn) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(DsSpacing.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (lang == AppLang.EN) "Vol" else "音量",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                    IosBadgePill(
+                        text = "${(af.cabinVolume * 100).roundToInt()}%",
+                        color = palette.accent,
+                        mono = true
+                    )
+                }
+                Spacer(Modifier.height(DsSpacing.xs))
                 LiquidGlassFatSlider(
                     value = af.cabinVolume,
                     valueRange = 0.05f..1f,
                     stepSize = 0.05f,
                     onValueChange = { vm.setCabinVolume(it) },
-                    leadingLabel = if (lang == AppLang.EN) "Vol" else "音量",
-                    trailingLabel = "${(af.cabinVolume * 100).roundToInt()}%",
                     tickCount = 5
                 )
             }
@@ -884,10 +899,10 @@ private fun ArrivalCertificateDialog(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(DsRadius.xl))
                 .background(palette.sheetBg)
-                .border(0.85.dp, palette.glassRimStart, RoundedCornerShape(28.dp))
-                .padding(20.dp)
+                .border(0.85.dp, palette.glassRimStart, RoundedCornerShape(DsRadius.xl))
+                .padding(DsSpacing.xl)
         ) {
             Column {
                 IosBadgePill(
@@ -895,7 +910,7 @@ private fun ArrivalCertificateDialog(
                     color = if (isDiverted) palette.semanticAmber else palette.semanticGreen,
                     mono = true
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(DsSpacing.sm))
                 Text(
                     text = if (isDiverted) {
                         Strings.t(lang, "arrival.titleDivert", mapOf("city" to record.destCity))
@@ -916,10 +931,10 @@ private fun ArrivalCertificateDialog(
                 )
 
                 // Route hero strip
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 LiquidTonalSurface(
-                    cornerRadius = 16.dp,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    cornerRadius = DsRadius.md,
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg, vertical = DsSpacing.md),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -933,18 +948,18 @@ private fun ArrivalCertificateDialog(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(DsSpacing.md))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)) {
                     CertStat(Strings.t(lang, "arrival.mDur"), AviationEngine.formatDurationCompact(record.blockDurationMin), Modifier.weight(1f))
                     CertStat(Strings.t(lang, "arrival.mDist"), "${"%,d".format(Locale.US, record.distanceKm)} km", Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(DsSpacing.sm))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)) {
                     CertStat(Strings.t(lang, "arrival.mAc"), "${record.aircraftCode} · ${record.seat}", Modifier.weight(1f))
                     CertStat(Strings.t(lang, "arrival.mMode"), AviationEngine.formatHms(record.actualWallSec), Modifier.weight(1f))
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -957,28 +972,26 @@ private fun ArrivalCertificateDialog(
                         mono = true
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(DsSpacing.xs))
                 LiquidGlassFatSlider(
                     value = score.toFloat(),
                     valueRange = 0f..100f,
                     stepSize = 1f,
                     onValueChange = { onScoreChange(it.roundToInt()) },
-                    leadingLabel = "0",
-                    trailingLabel = "$score / 100",
                     tickCount = 5,
                     modifier = Modifier.testTag("arrival_score_slider")
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(DsSpacing.xs))
                 // 4 Quick Score Chips (60 / 80 / 90 / 100 — restored from Web!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
                     listOf(60, 80, 90, 100).forEach { preset ->
                         LiquidTonalSurface(
                             selected = score == preset,
-                            cornerRadius = 999.dp,
-                            contentPadding = PaddingValues(vertical = 6.dp),
+                            cornerRadius = DsRadius.pill,
+                            contentPadding = PaddingValues(vertical = DsSpacing.sm),
                             onClick = { onScoreChange(preset) },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -992,16 +1005,16 @@ private fun ArrivalCertificateDialog(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 Text(
                     text = Strings.t(lang, "arrival.locNote", mapOf("iata" to record.destIata, "city" to record.destCity)),
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textMuted
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.md)
                 ) {
                     IosSecondaryButton(
                         text = Strings.t(lang, "arrival.viewLog"),
@@ -1027,8 +1040,8 @@ private fun ArrivalCertificateDialog(
 private fun CertStat(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
-        cornerRadius = 14.dp,
-        contentPadding = PaddingValues(10.dp),
+        cornerRadius = DsRadius.sm,
+        contentPadding = PaddingValues(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
         modifier = modifier
     ) {
         Column {
