@@ -72,8 +72,8 @@ focus-flight-android/
 - **資料庫（`app/src/main/assets/data/`）**：
   - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（55 機型：商業民航 36 ＋ 私人包機 9 ＋ 軍機 10）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
 - **圖資與字型**：
-  - `assets/aircraft/`：採分類子目錄儲存（`commercial/`、`private/`、`military/fighter/`、`military/transport/`），引擎支援遞迴掃描與 `.webp` 優先熱替換（統一規格為 `820 × 240` 透明 WebP `q=90`，詳見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)）。
-  - `assets/logos/`：15 個透明航空 Logo PNG。
+  - `assets/aircraft/`：採分類子目錄儲存（`commercial/`、`private/`、`military/fighter/`、`military/transport/`），引擎支援遞迴掃描與 `.webp` 優先熱替換（統一規格為 `820 × 240` 透明 WebP `q=90`；Part 1 首批 29 張已合併並移除舊 17 張 PNG，Part 2 23 張與 Part 3 最後 3 張分批熱替換，詳見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)）。
+  - `assets/logos/`：透明航空 Logo（PNG / SVG）。
   - `res/font/`：`Barlow`（Regular / SemiBold，品牌標準字）與 `Inter` / `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
   - `res/drawable/` & `res/mipmap-*/`：Seat 31F Option C 極簡舷窗向量圖示（`ic_seat31f_mark.xml`、純向量 Adaptive Foreground / Monochrome + 全密度 Mipmap + Android 12+ `#0D0F14` 系統 Splash）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
 
@@ -126,11 +126,16 @@ focus-flight-android/
 - [x] **頂部欄捲動自動收合**（Issue #28 / PR #29）：`FocusTopBar` 隨列表捲動平滑收合以釋放閱讀空間。
 - [x] **高山走廊與軍機任務模式**（Issue #20 / PR #31）：高海拔地形走廊繞飛與升限門檻校驗、軍機真實目的地／CAP／環台任務規劃與 AAR 空中加油，並修正雷達圖視口邊界與捲動手勢。
 - [x] **3D 地球儀與設定頁主基地選擇器優化**（PR #32）：移除 3D 地球儀底部冗餘提示，將設定頁主基地晶片改為國家／機場兩段式選擇器。
-- [x] **P2/P3 核心修復與文件同步**：補齊 `FlightLogRecord.operationMode` 與 Room `MIGRATION_1_2`、預設座位統一 `31F`、日誌模式徽章、主基地鎖定提示、登機證固定高度列、探索頁動態機型路徑、`AnalyticsEngine` 時區／時間戳隔離與 `AviationEngine` 2-stop 三段聯盟交集修正，並合併 `docs/ui-modes-and-fleet-spec`。
+- [x] **P2/P3 核心修復與文件同步**（PR #33）：補齊 `FlightLogRecord.operationMode` 與 Room `MIGRATION_1_2`、預設座位統一 `31F`、日誌模式徽章、主基地鎖定提示、登機證固定高度列、探索頁動態機型路徑、`AnalyticsEngine` 時區／時間戳隔離與 `AviationEngine` 2-stop 三段聯盟交集修正，並合併 `docs/ui-modes-and-fleet-spec`。
+- [x] **機隊分類 WebP 替換 Part 1**（Issue #25 / PR #34）：首批 29 張分類 WebP（含私人包機全 9 架齊全、民航 18 架、軍機 2 架）整合進 `assets/aircraft/` 並移除舊版 1.86 MB 根目錄 17 張 PNG。
+- [x] **流暢度、效能、背景服務與雲端同步全面加固**（PRs #35 / #36 / #37 / #38 / #39）：
+  - UI 渲染與主執行緒優化：Keep-Alive 分頁容器、`LazyColumn` 列表虛擬化、GPU 動畫、Dispatch 離線掃描下放背景、地圖／3D 地球儀裁剪與幀率優化。
+  - Release 工程化：啟用 R8 瘦身、正式 Release 簽章設定、Baseline Profile 與 CI Release 檢查。
+  - 服務與音效穩定性：消除每秒通知 IPC、加入 Doze 喚醒鬧鐘、AudioFocus / 耳機拔出處理與備份規則。
+  - 雲端同步與隱私細節：同步保留本機主題、加入刪除 Tombstone 與批次 `WriteBatch`、Release 日誌 PII 遮罩與動態版本號。
 
 ### 後續待辦（開新功能請先建 GitHub Issue）
-- [ ] **新機隊 WebP 側視圖補圖（Issue #25 Part 1 & Issue #30 Part 2）**：完成分類目錄（`commercial/`、`private/`、`military/fighter/`、`military/transport/`）首批 29 張 WebP 整合（`#25`），後續於 `#30` 補齊剩餘 26 架機型側視圖（`820 × 240` 透明 WebP `q=90`，軍機零國徽）。
-- [ ] **UI 切換與渲染效能優化**：Keep-Alive 分頁容器、`LazyColumn` 列表虛擬化、Logbook 圖表背景執行緒計算與地圖／3D 地球儀視口裁剪與幀迴圈節流。
+- [ ] **機隊分類 WebP 替換 Part 2（Issue #30）**：整合已完稿 23 張分類 WebP（軍機全 10 架齊全 ＋ 民航 15 架，累計達 52 / 55 架，純圖資熱替換零程式修改）。
+- [ ] **機隊分類 WebP 替換 Part 3（Issue #40）**：補齊最後 3 架民航細分機型（`b78x` / `a35k` / `b772`），達成全機隊 55 / 55 架 100% 獨立寫實棚拍覆蓋。
 - [ ] **未來成長與商業化機制預留（Pilot Rating 等級升級 × Seat 31F Pro 付費解鎖）**：後續另開獨立 Issue 設計「飛行時數晉升機長執照解鎖私人包機／軍機、或透過 Seat 31F Pro 付費立即全開（未解鎖仍可於機棚預覽真機，不破壞專注氛圍）」。現階段三模式預設全開放，僅預留輕量 `isOperationModeUnlocked(mode)` 判斷接口（預設 `true`）。
-- [ ] **實機 / 模擬器完整流程驗收**：規劃 → 登機證 → 1:1 座艙計時 → 緊急轉降 → 飛行日誌 → Google 雲端同步。
-- [ ] **技術升級與發佈準備（Issue #10A 等）**：正式 Release 簽章流程、R8/ProGuard 規則驗證、Baseline Profile、Compose BOM 升級評估、Play Store 上架素材與隱私權設定。
+- [ ] **Google Play 上架收尾（Issue #10）**：App 內刪帳號與隱私權合規、Play Store 商店視覺素材（`512×512` Icon、`1024×500` Feature Graphic、實機截圖套版）與實機完整流程驗收。
