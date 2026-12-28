@@ -1165,7 +1165,7 @@ fun DispatchScreen(
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.width(104.dp)
+                                    modifier = Modifier.widthIn(min = 112.dp)
                                 ) {
                                     if (miniPng != null) {
                                         val miniRequest = remember(context, miniPng) {
@@ -1182,10 +1182,12 @@ fun DispatchScreen(
                                     Text(
                                         text = ac.code,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSel && selectable) palette.accent else palette.textPrimary
+                                        color = if (isSel && selectable) palette.accent else palette.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Text(
-                                        text = lockReason ?: ac.name.substringAfter(' '),
+                                        text = lockReason ?: formatFleetChipSubtitle(ac.name),
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                         color = palette.textMuted,
                                         maxLines = 1,
@@ -1332,41 +1334,45 @@ fun DispatchScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    Text(
+                                        text = corr.displayName(lang),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = corr.displayName(lang),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (!corr.isClosedLoop && airspaceTagLabel != null) {
-                                            IosBadgePill(
-                                                text = airspaceTagLabel,
-                                                color = palette.textSecondary,
-                                                background = palette.tonalFill,
-                                                mono = true
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(6.dp))
+                                    )
+                                    Spacer(Modifier.width(DsSpacing.sm))
                                     IosBadgePill(
                                         text = windStr,
                                         color = if (corr.isClosedLoop) palette.accent else if (delta <= 0) palette.semanticGreen else palette.semanticAmber
                                     )
                                 }
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(DsSpacing.xs))
                                 val flSuffix = if (corr.minCruiseAltFt > 0) " · ${corr.minCruiseFlLabel}" else ""
-                                Text(
-                                    text = "${corr.totalKm} km · ${corr.totalNm} nm · ${corr.waypoints.size} fixes$flSuffix",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
-                                    color = palette.textSecondary
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${corr.totalKm} km · ${corr.totalNm} nm · ${corr.waypoints.size} fixes$flSuffix",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (!corr.isClosedLoop && airspaceTagLabel != null) {
+                                        Spacer(Modifier.width(DsSpacing.sm))
+                                        IosBadgePill(
+                                            text = airspaceTagLabel,
+                                            color = palette.textSecondary,
+                                            background = palette.tonalFill,
+                                            mono = true
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1729,6 +1735,15 @@ private fun AirportPickerTile(
     }
 }
 
+internal fun formatFleetChipSubtitle(name: String): String =
+    name.substringAfter(' ')
+        .removeSuffix(" Dreamliner")
+        .removeSuffix(" Super Hercules")
+        .removeSuffix(" Super Galaxy")
+        .removeSuffix(" Globemaster III")
+        .removeSuffix(" Grand Caravan")
+        .trim()
+
 @Composable
 private fun FeaturedDestCard(
     feat: FeaturedDest,
@@ -1742,7 +1757,7 @@ private fun FeaturedDestCard(
         cornerRadius = DsRadius.md,
         contentPadding = PaddingValues(DsSpacing.md),
         onClick = onClick,
-        modifier = Modifier.width(138.dp)
+        modifier = Modifier.width(146.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
@@ -1788,7 +1803,8 @@ private fun FeaturedDestCard(
                 text = meta,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = if (feat.isConnecting || feat.isMilitaryMission || feat.usesAar) palette.accent else palette.textMuted,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

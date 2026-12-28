@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class LogbookHeavyAnalytics(
@@ -244,15 +245,26 @@ fun LogbookScreen(
                 ) {
                     Text(Strings.t(lang, "logbook.kpi.dist"), style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                     Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(DsSpacing.xs)
+                    ) {
+                        Text(
+                            text = "%,d".format(Locale.US, kpis.distanceKm),
+                            style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "km",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
                     Text(
-                        text = "${kpis.distanceKm} km",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFont),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${kpis.distanceNm} nm",
+                        text = "${"%,d".format(Locale.US, kpis.distanceNm)} nm",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                         color = palette.textSecondary
                     )
@@ -692,9 +704,6 @@ fun FlightRecordRow(
                         softWrap = false
                     )
                 }
-                if (record.status == "diverted") {
-                    IosBadgePill(Strings.t(lang, "logbook.diverted"), color = palette.semanticAmber)
-                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -718,11 +727,24 @@ fun FlightRecordRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = palette.textMuted
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
+            ) {
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (record.status == "diverted") {
+                    IosBadgePill(
+                        text = Strings.t(lang, "logbook.diverted"),
+                        color = palette.semanticAmber
+                    )
+                }
+            }
         }
         val sc = record.focusScore
         IosBadgePill(

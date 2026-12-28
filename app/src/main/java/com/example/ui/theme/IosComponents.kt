@@ -771,6 +771,7 @@ fun IosBadgePill(
             style = if (mono) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
             color = fg,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
