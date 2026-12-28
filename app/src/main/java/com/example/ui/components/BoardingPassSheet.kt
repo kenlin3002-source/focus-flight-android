@@ -390,7 +390,7 @@ fun BoardingPassSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(Modifier.width(22.dp).height(1.dp).background(palette.divider))
+                                Box(Modifier.width(14.dp).height(1.dp).background(palette.divider))
                                 if (bpFields.isClosedLoop) {
                                     Text(
                                         text = "↻",
@@ -403,7 +403,7 @@ fun BoardingPassSheet(
                                 } else {
                                     PlaneVectorIcon(tint = palette.accent, size = 15.dp, rotationDeg = 90f)
                                 }
-                                Box(Modifier.width(22.dp).height(1.dp).background(palette.divider))
+                                Box(Modifier.width(14.dp).height(1.dp).background(palette.divider))
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -545,7 +545,7 @@ fun BoardingPassSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "STATUS CONFIRMED · ${plan.baggage}",
+                                text = "CONFIRMED · ${plan.baggage}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted,
                                 maxLines = 1,

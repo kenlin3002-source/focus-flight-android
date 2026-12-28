@@ -40,6 +40,7 @@ import com.example.ui.theme.*
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -935,11 +936,11 @@ private fun ArrivalCertificateDialog(
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CertStat(Strings.t(lang, "arrival.mDur"), AviationEngine.formatDurationCompact(record.blockDurationMin), Modifier.weight(1f))
-                    CertStat(Strings.t(lang, "arrival.mDist"), "${record.distanceKm} km (${record.distanceNm} nm)", Modifier.weight(1f))
+                    CertStat(Strings.t(lang, "arrival.mDist"), "${"%,d".format(Locale.US, record.distanceKm)} km", Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CertStat(Strings.t(lang, "arrival.mAc"), "${record.aircraftName.substringAfter(' ')} · ${record.seat}", Modifier.weight(1f))
+                    CertStat(Strings.t(lang, "arrival.mAc"), "${record.aircraftCode} · ${record.seat}", Modifier.weight(1f))
                     CertStat(Strings.t(lang, "arrival.mMode"), AviationEngine.formatHms(record.actualWallSec), Modifier.weight(1f))
                 }
 

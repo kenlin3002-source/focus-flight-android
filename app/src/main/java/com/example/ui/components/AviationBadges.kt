@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +29,9 @@ import com.example.data.Airline
 import com.example.data.AviationDatabase
 import com.example.data.AviationEngine
 import com.example.i18n.AppLang
+import com.example.ui.theme.DsRadius
+import com.example.ui.theme.DsSpacing
+import com.example.ui.theme.IosBadgePill
 import com.example.ui.theme.LocalLiquidPalette
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.parseHexColor
@@ -181,31 +183,31 @@ fun AircraftProfileCard(
         db?.let { AviationEngine.aircraftAssetPath(it, aircraft.code) }
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(146.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(DsRadius.md))
             .background(
                 Brush.verticalGradient(
                     if (palette.isDark) listOf(Color.White.copy(alpha = 0.07f), Color.Black.copy(alpha = 0.20f))
                     else listOf(Color.Black.copy(alpha = 0.03f), Color.Black.copy(alpha = 0.06f))
                 )
             )
-            .padding(14.dp)
+            .padding(DsSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
     ) {
         // Top row: carrier chip + tail registration
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = DsSpacing.sm)
             ) {
                 if (airline != null) {
                     AirlineLogoBadge(airline.iata, airline.color, db, size = 22.dp)
@@ -220,71 +222,75 @@ fun AircraftProfileCard(
                     Text(
                         text = aircraft.code,
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.accent
+                        color = palette.accent,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(palette.tonalFill)
-                    .padding(horizontal = 9.dp, vertical = 3.dp)
-            ) {
+            IosBadgePill(
+                text = tailReg,
+                color = palette.textPrimary,
+                background = palette.tonalFill,
+                mono = true
+            )
+        }
+
+        // Dedicated center aircraft showcase zone (physically isolated from header & footer)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (assetPath != null) {
+                val context = LocalContext.current
+                val imageRequest = remember(context, assetPath) {
+                    ImageRequest.Builder(context)
+                        .data(assetPath)
+                        .crossfade(true)
+                        .build()
+                }
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = aircraft.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .fillMaxHeight()
+                )
+            } else {
                 Text(
-                    text = tailReg,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontWeight = FontWeight.SemiBold),
-                    color = palette.textPrimary
+                    text = aircraft.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Center aircraft transparent side profile WebP/PNG
-        if (assetPath != null) {
-            val context = LocalContext.current
-            val imageRequest = remember(context, assetPath) {
-                ImageRequest.Builder(context)
-                    .data(assetPath)
-                    .crossfade(true)
-                    .build()
-            }
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = aircraft.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth(0.86f)
-                    .height(68.dp)
-                    .padding(top = 4.dp)
-            )
-        } else {
-            Text(
-                text = aircraft.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-
         // Bottom bar: model name + category/engines
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = DsSpacing.sm)
+            ) {
                 Text(
                     text = aircraft.name,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${aircraft.displayCategory(lang)} · ${aircraft.engines}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -293,7 +299,9 @@ fun AircraftProfileCard(
             Text(
                 text = aircraft.code,
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.accent
+                color = palette.accent,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
