@@ -1,6 +1,8 @@
 package com.example.data
 
 import com.example.i18n.AppLang
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.math.*
 
 /**
@@ -855,13 +857,15 @@ object AviationEngine {
         aircraft: Aircraft,
         blockMin: Int,
         callsign: String,
-        depHhMm: String = "08:00"
+        depHhMm: String? = null,
+        nowInstant: Instant = Instant.now()
     ): ScheduleSlot {
         val safeBlockMin = max(15, blockMin)
-        val (arrStr, dayOff) = computeArrivalLocal(depHhMm, safeBlockMin, origin.tzOffset, dest.tzOffset)
+        val resolvedDep = depHhMm?.takeIf { it.isNotBlank() } ?: currentLocalHhMm(origin.tzOffset, nowInstant)
+        val (arrStr, dayOff) = computeArrivalLocal(resolvedDep, safeBlockMin, origin.tzOffset, dest.tzOffset)
         return ScheduleSlot(
             flightNumber = callsign.take(24),
-            dep = depHhMm,
+            dep = resolvedDep,
             arr = arrStr,
             dayOffset = dayOff,
             aircraftCode = aircraft.code,
@@ -923,13 +927,15 @@ object AviationEngine {
         aircraft: Aircraft,
         blockMin: Int,
         tailReg: String,
-        depHhMm: String = "09:00"
+        depHhMm: String? = null,
+        nowInstant: Instant = Instant.now()
     ): ScheduleSlot {
         val safeBlockMin = max(15, blockMin)
-        val (arrStr, dayOff) = computeArrivalLocal(depHhMm, safeBlockMin, origin.tzOffset, dest.tzOffset)
+        val resolvedDep = depHhMm?.takeIf { it.isNotBlank() } ?: currentLocalHhMm(origin.tzOffset, nowInstant)
+        val (arrStr, dayOff) = computeArrivalLocal(resolvedDep, safeBlockMin, origin.tzOffset, dest.tzOffset)
         return ScheduleSlot(
             flightNumber = tailReg.take(24),
-            dep = depHhMm,
+            dep = resolvedDep,
             arr = arrStr,
             dayOffset = dayOff,
             aircraftCode = aircraft.code,
@@ -1163,8 +1169,10 @@ object AviationEngine {
         aircraft: Aircraft,
         safeRangeKm: Double,
         operationMode: OperationMode,
+        nowInstant: Instant = Instant.now(),
         legBuilder: (Airport, Airport, AirwayCorridor, String) -> Pair<ItineraryLeg, Int>
     ): Itinerary? {
+        val dep1Local = currentLocalHhMm(origin.tzOffset, nowInstant)
         val gcKm = max(10.0, haversineKm(origin.lat, origin.lon, dest.lat, dest.lon))
         val latPad = (safeRangeKm / 111.0).coerceIn(10.0, 48.0)
         val (latLo, latHi, crossesPolar) = buildTechStopFilterBox(origin, dest, latPad)
@@ -1200,8 +1208,8 @@ object AviationEngine {
             if (c2.totalKm > safeRangeKm) continue
 
             val stopMin = computeTechStopDurationMin("${origin.iata}-${stop.iata}-${dest.iata}")
-            val (leg1, leg1Min) = legBuilder(origin, stop, c1, "09:00")
-            val dep2Local = shiftHhMm(leg1.selectedSchedule?.arr ?: "12:00", stopMin)
+            val (leg1, leg1Min) = legBuilder(origin, stop, c1, dep1Local)
+            val dep2Local = shiftHhMm(leg1.selectedSchedule?.arr ?: dep1Local, stopMin)
             val (leg2, leg2Min) = legBuilder(stop, dest, c2, dep2Local)
             val margin = min(safeRangeKm - c1.totalKm, safeRangeKm - c2.totalKm).roundToInt()
             val totalDetour = (c1.totalKm + c2.totalKm) - gcKm
@@ -1275,10 +1283,10 @@ object AviationEngine {
 
                 val t1 = computeTechStopDurationMin("${origin.iata}-${s1.iata}-${s2.iata}")
                 val t2 = computeTechStopDurationMin("${s1.iata}-${s2.iata}-${dest.iata}")
-                val (leg1, m1) = legBuilder(origin, s1, c1, "09:00")
-                val dep2 = shiftHhMm(leg1.selectedSchedule?.arr ?: "12:00", t1)
+                val (leg1, m1) = legBuilder(origin, s1, c1, dep1Local)
+                val dep2 = shiftHhMm(leg1.selectedSchedule?.arr ?: dep1Local, t1)
                 val (leg2, m2) = legBuilder(s1, s2, c2, dep2)
-                val dep3 = shiftHhMm(leg2.selectedSchedule?.arr ?: "16:00", t2)
+                val dep3 = shiftHhMm(leg2.selectedSchedule?.arr ?: dep2, t2)
                 val (leg3, m3) = legBuilder(s2, dest, c3, dep3)
                 val margin = minOf(safeRangeKm - c1.totalKm, safeRangeKm - c2.totalKm, safeRangeKm - c3.totalKm).roundToInt()
 
@@ -1315,11 +1323,13 @@ object AviationEngine {
         origin: Airport,
         dest: Airport,
         aircraft: Aircraft,
-        preferredCorridorId: String? = null
+        preferredCorridorId: String? = null,
+        nowInstant: Instant = Instant.now()
     ): Itinerary? {
         if (origin.iata == dest.iata) return null
         if (!isAircraftRouteRunwayCompatible(aircraft, origin, dest)) return null
 
+        val depLocal = currentLocalHhMm(origin.tzOffset, nowInstant)
         val safeRangeKm = effectiveMaxRangeKm(aircraft).toDouble()
         val tailReg = generatePrivateTailRegistration(aircraft.code, origin.iata, dest.iata)
         val directCorridors = planCorridors(db, origin, dest, cruiseKmh = aircraft.cruiseKmh, operationMode = OperationMode.CHARTER_PRIVATE)
@@ -1328,7 +1338,7 @@ object AviationEngine {
         } ?: directCorridors.firstOrNull() ?: return null
 
         if (directCorridor.totalKm <= safeRangeKm) {
-            val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, "09:00")
+            val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, depLocal)
             return Itinerary(
                 stops = 0,
                 legs = listOf(leg),
@@ -1352,11 +1362,12 @@ object AviationEngine {
             aircraft = aircraft,
             safeRangeKm = safeRangeKm,
             operationMode = OperationMode.CHARTER_PRIVATE,
+            nowInstant = nowInstant,
             legBuilder = { o, d, corr, dep -> buildCharterLeg(o, d, aircraft, corr, tailReg, dep) }
         )?.let { return it }
 
         // Honest range-exceeded fallback when no 1- or 2-stop refueling chain exists
-        val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, "09:00")
+        val (leg, legTotalMin) = buildCharterLeg(origin, dest, aircraft, directCorridor, tailReg, depLocal)
         return Itinerary(
             stops = 0,
             legs = listOf(leg),
@@ -1713,8 +1724,10 @@ object AviationEngine {
         aircraft: Aircraft,
         missionType: String,
         targetMinutes: Int,
-        preferAar: Boolean = false
+        preferAar: Boolean = false,
+        nowInstant: Instant = Instant.now()
     ): Itinerary {
+        val depLocal = currentLocalHhMm(origin.tzOffset, nowInstant)
         val corridor = buildMilitaryMissionCorridor(origin, missionType, targetMinutes, aircraft)
         val callsign = generateMilitaryCallsign(aircraft, origin.iata, origin.iata)
         val safeRangeKm = effectiveMilitaryRangeKm(aircraft).toDouble()
@@ -1729,7 +1742,7 @@ object AviationEngine {
             aircraft = aircraft,
             corridor = corridor,
             callsign = callsign,
-            depHhMm = "08:00",
+            depHhMm = depLocal,
             extraRendezvousMin = tankerCount * 6
         )
         val margin = if (activeAar) {
@@ -1773,11 +1786,13 @@ object AviationEngine {
         dest: Airport,
         aircraft: Aircraft,
         preferAar: Boolean = false,
-        preferredCorridorId: String? = null
+        preferredCorridorId: String? = null,
+        nowInstant: Instant = Instant.now()
     ): Itinerary? {
         if (origin.iata == dest.iata) return null
         if (!isAircraftRouteRunwayCompatible(aircraft, origin, dest)) return null
 
+        val depLocal = currentLocalHhMm(origin.tzOffset, nowInstant)
         val safeRangeKm = effectiveMilitaryRangeKm(aircraft).toDouble()
         val callsign = generateMilitaryCallsign(aircraft, origin.iata, dest.iata)
         val directCorridors = planCorridors(
@@ -1792,7 +1807,7 @@ object AviationEngine {
         } ?: directCorridors.firstOrNull() ?: return null
 
         if (directCorridor.totalKm <= safeRangeKm) {
-            val (leg, legTotalMin) = buildMilitaryLeg(origin, dest, aircraft, directCorridor, callsign, "08:00")
+            val (leg, legTotalMin) = buildMilitaryLeg(origin, dest, aircraft, directCorridor, callsign, depLocal)
             return Itinerary(
                 stops = 0,
                 legs = listOf(leg),
@@ -1818,7 +1833,7 @@ object AviationEngine {
                 aircraft = aircraft,
                 corridor = directCorridor,
                 callsign = callsign,
-                depHhMm = "08:00",
+                depHhMm = depLocal,
                 extraRendezvousMin = tankerCount * 8
             )
             return Itinerary(
@@ -1846,11 +1861,12 @@ object AviationEngine {
             aircraft = aircraft,
             safeRangeKm = safeRangeKm,
             operationMode = OperationMode.AIR_FORCE,
+            nowInstant = nowInstant,
             legBuilder = { o, d, corr, dep -> buildMilitaryLeg(o, d, aircraft, corr, callsign, dep) }
         )?.let { return it }
 
         // Honest range-exceeded fallback (user may toggle AAR if airRefuelCapable)
-        val (leg, legTotalMin) = buildMilitaryLeg(origin, dest, aircraft, directCorridor, callsign, "08:00")
+        val (leg, legTotalMin) = buildMilitaryLeg(origin, dest, aircraft, directCorridor, callsign, depLocal)
         return Itinerary(
             stops = 0,
             legs = listOf(leg),
@@ -2004,6 +2020,14 @@ object AviationEngine {
         val dayOffset = floor(total / 1440.0).toInt()
         val mod = ((total % 1440) + 1440) % 1440
         return formatMinutesOfDay(mod) to dayOffset
+    }
+
+    fun currentLocalHhMm(tzOffsetHours: Double, nowInstant: Instant = Instant.now()): String {
+        val safeTz = if (tzOffsetHours.isFinite()) tzOffsetHours else 0.0
+        val offsetSeconds = (safeTz * 3600.0).roundToInt().coerceIn(-18 * 3600, 18 * 3600)
+        val offset = ZoneOffset.ofTotalSeconds(offsetSeconds)
+        val localTime = nowInstant.atOffset(offset).toLocalTime()
+        return "%02d:%02d".format(localTime.hour, localTime.minute)
     }
 
     fun shiftHhMm(hhmm: String, deltaMin: Int): String {
