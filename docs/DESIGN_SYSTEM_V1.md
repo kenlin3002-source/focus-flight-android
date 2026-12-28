@@ -171,4 +171,12 @@
 
 ---
 
-*版本：`v1.0` ｜ 制定者：美術／體驗總監 ｜ 狀態：**正式生效**（已入庫 `docs/DESIGN_SYSTEM_V1.md` 並納入 `GEMINI.md` 強制治理條款）。*
+---
+
+## 第九章：v1.1 補充修訂紀錄（已全數落實於 PR #46 / #47）
+
+- **浮動毛玻璃選單統一（`DsFloatingMenu` / `DsFloatingMenuItem`）**：淘汰 `DispatchScreen` 裸 M3 `DropdownMenu`，全面對齊 `NarrowIosFloatingPopover` 之 `DsRadius.md (16.dp)` 外框、`DsRadius.sm (12.dp)` 選項列與選中勾勾風格。
+- **卡片內橫向滑動列 Full-Bleed 統一（`Modifier.dsFullBleedHorizontal()`）**：卡片內所有 `LazyRow` 與 `horizontalScroll` 列延伸至卡片真實左右邊緣並搭配 `16.dp` 靜止對齊，消除硬切邊界；`Dispatch` 出發 ↔ 目的地交換鈕收斂為 `36.dp` `LiquidIconCircle`（釋放左右機場卡空間）。
+- **設定頁地理選擇器與 Onboarding 1:1 統一**：設定頁國家／地區與主基地改為與 Onboarding Step 2 完全一致的熱門 Chips +「更多 ▾」`NarrowIosFloatingPopover`（淘汰重複下拉 Sheet），並補齊 `.imePadding()` 與 `BackHandler`。
+
+*版本：`v1.1` ｜ 制定者：美術／體驗總監 ｜ 狀態：**已完整實裝進 `main`（PR #46 / #47）**並納入 `GEMINI.md` 強制治理條款。*
