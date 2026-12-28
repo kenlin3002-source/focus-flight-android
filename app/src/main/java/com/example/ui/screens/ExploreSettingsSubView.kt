@@ -1,17 +1,23 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,13 +37,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -46,11 +57,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.max
+import kotlin.math.roundToInt
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.AnalyticsEngine
@@ -63,7 +76,7 @@ import com.example.ui.components.Seat31FLogoMark
 import com.example.ui.components.Seat31FWordmark
 import com.example.ui.theme.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ExploreSettingsSubView(
     ui: FocusFlightUiState,
@@ -102,11 +115,25 @@ fun ExploreSettingsSubView(
     val selectedCountry = remember(geoCatalog, selectedCountryId, homeBase) {
         geoCatalog?.byId?.get(selectedCountryId) ?: geoCatalog?.countryForAirport(homeBase)
     }
+    val featuredCountries = remember(geoCatalog, selectedCountryId) {
+        geoCatalog?.featuredWithSelection(selectedCountryId) ?: emptyList()
+    }
+    val visibleAirports = remember(geoCatalog, selectedCountry, homeBase) {
+        if (geoCatalog != null && selectedCountry != null) {
+            geoCatalog.visibleAirportsForCountry(selectedCountry, homeBase)
+        } else {
+            emptyList()
+        }
+    }
 
-    var showCountrySheet by remember { mutableStateOf(false) }
-    var showAirportSheet by remember { mutableStateOf(false) }
-    var countryQuery by remember { mutableStateOf("") }
-    var airportQuery by remember { mutableStateOf("") }
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var rootOriginY by remember { mutableFloatStateOf(0f) }
+    var countryMoreBottomY by remember { mutableFloatStateOf(0f) }
+    var airportMoreTopY by remember { mutableFloatStateOf(0f) }
+    var openPopover by remember { mutableStateOf(OnboardingPopoverKind.NONE) }
+    var popoverQuery by remember { mutableStateOf("") }
 
     var showResetLocConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -116,13 +143,21 @@ fun ExploreSettingsSubView(
         AnalyticsEngine.computePilotRank(ui.logbook.sumOf { it.blockDurationMin } / 60.0)
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootSize = coords.size
+                rootOriginY = coords.positionInRoot().y
+            }
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = DsSpacing.screenGutter)
+            .padding(top = LocalFocusTopBarHeight.current + DsSpacing.xs, bottom = DsSpacing.dockClearance),
+        verticalArrangement = Arrangement.spacedBy(DsSpacing.lg)
     ) {
         SubViewHeader(
             title = Strings.t(lang, "explore.settings.title"),
@@ -303,86 +338,94 @@ fun ExploreSettingsSubView(
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(10.dp))
-            LiquidTonalSurface(
-                selected = false,
-                cornerRadius = 16.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                onClick = {
-                    countryQuery = ""
-                    showCountrySheet = true
-                },
+            Spacer(Modifier.height(DsSpacing.md))
+            // Country / Region chips — aligned 1:1 with Onboarding Step 2 (Top 8 official names + More ▾ popover)
+            Text(
+                text = Strings.t(lang, "settings.country"),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary
+            )
+            Spacer(Modifier.height(DsSpacing.sm))
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings_country_selector")
+                    .testTag("settings_country_selector"),
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = Strings.t(lang, "settings.country"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = selectedCountry?.displayName(lang) ?: Strings.t(lang, "settings.selectCountry"),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(20.dp)
+                featuredCountries.forEach { country ->
+                    val isSelected = country.id == selectedCountry?.id
+                    DsChip(
+                        label = country.displayName(lang),
+                        selected = isSelected,
+                        mono = false,
+                        onClick = {
+                            selectedCountryId = country.id
+                            if (country.airports.none { it.iata.equals(homeBase, ignoreCase = true) }) {
+                                homeBase = country.airports.firstOrNull()?.iata ?: homeBase
+                            }
+                            openPopover = OnboardingPopoverKind.NONE
+                        }
+                    )
+                }
+                if (geoCatalog != null) {
+                    DsChip(
+                        label = Strings.t(lang, "onboarding.step2.more"),
+                        selected = openPopover == OnboardingPopoverKind.COUNTRY,
+                        mono = false,
+                        onClick = {
+                            focusManager.clearFocus()
+                            popoverQuery = ""
+                            openPopover = OnboardingPopoverKind.COUNTRY
+                        },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            val bottomInRoot = coords.positionInRoot().y + coords.size.height
+                            countryMoreBottomY = (bottomInRoot - rootOriginY).coerceAtLeast(0f)
+                        }
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            val homeBaseAp = ui.db?.airportByIata?.get(homeBase)
-            LiquidTonalSurface(
-                selected = false,
-                cornerRadius = 16.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                onClick = {
-                    airportQuery = ""
-                    showAirportSheet = true
-                },
+
+            Spacer(Modifier.height(DsSpacing.md))
+            // Home Base chips — aligned 1:1 with Onboarding Step 2 (Top 6 mono IATA + conditional More ▾ popover)
+            Text(
+                text = Strings.t(lang, "settings.homeBase"),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary
+            )
+            Spacer(Modifier.height(DsSpacing.sm))
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings_homebase_selector")
+                    .testTag("settings_homebase_selector"),
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = Strings.t(lang, "settings.homeBase"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (homeBaseAp != null) "$homeBase · ${homeBaseAp.displayCity(lang)}" else homeBase,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(20.dp)
+                visibleAirports.forEach { apt ->
+                    val isSelected = apt.iata.equals(homeBase, ignoreCase = true)
+                    DsChip(
+                        label = apt.iata,
+                        selected = isSelected,
+                        mono = true,
+                        onClick = {
+                            homeBase = apt.iata
+                            openPopover = OnboardingPopoverKind.NONE
+                        }
+                    )
+                }
+                if (selectedCountry?.hasMoreAirports == true) {
+                    DsChip(
+                        label = Strings.t(lang, "onboarding.step2.more"),
+                        selected = openPopover == OnboardingPopoverKind.AIRPORT,
+                        mono = false,
+                        onClick = {
+                            focusManager.clearFocus()
+                            popoverQuery = ""
+                            openPopover = OnboardingPopoverKind.AIRPORT
+                        },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            airportMoreTopY = (coords.positionInRoot().y - rootOriginY).coerceAtLeast(0f)
+                        }
                     )
                 }
             }
@@ -529,193 +572,111 @@ fun ExploreSettingsSubView(
         )
     }
 
-    if (isActiveTab && showCountrySheet && geoCatalog != null) {
-        DsBottomSheet(
-            onDismissRequest = { showCountrySheet = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-            ) {
-                Text(
-                    text = Strings.t(lang, "settings.selectCountry"),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
+    // Narrow Floating iOS UIMenu Popover — shared 1:1 with Onboarding Step 2
+    val popoverVisible = isActiveTab && geoCatalog != null && openPopover != OnboardingPopoverKind.NONE
+    AnimatedVisibility(
+        visible = popoverVisible,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(130)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.14f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { openPopover = OnboardingPopoverKind.NONE }
                 )
-                Spacer(Modifier.height(DsSpacing.md))
-                DsTextField(
-                    value = countryQuery,
-                    onValueChange = { countryQuery = it },
-                    placeholder = Strings.t(lang, "settings.searchCountry"),
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) }
-                )
-                Spacer(Modifier.height(DsSpacing.md))
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(DsSpacing.xs)
-                ) {
-                    if (lang == AppLang.EN) {
-                        val list = geoCatalog.countriesSortedEn(countryQuery)
-                        items(list, key = { it.id }) { country ->
-                            val isSelected = country.id == selectedCountry?.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = DsSpacing.minTouchTarget)
-                                    .clip(RoundedCornerShape(DsRadius.sm))
-                                    .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
-                                    .iosPressClickable {
-                                        selectedCountryId = country.id
-                                        if (country.airports.none { it.iata.equals(homeBase, ignoreCase = true) }) {
-                                            homeBase = country.airports.firstOrNull()?.iata ?: homeBase
-                                        }
-                                        showCountrySheet = false
-                                    }
-                                    .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = country.displayName(lang),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (isSelected) palette.accent else palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
+        )
+    }
+
+    AnimatedVisibility(
+        visible = popoverVisible,
+        enter = fadeIn(tween(160)) + scaleIn(
+            initialScale = 0.92f,
+            transformOrigin = if (openPopover == OnboardingPopoverKind.AIRPORT) {
+                TransformOrigin(1f, 1f)
+            } else {
+                TransformOrigin(1f, 0f)
+            },
+            animationSpec = tween(170)
+        ),
+        exit = fadeOut(tween(120)) + scaleOut(
+            targetScale = 0.94f,
+            transformOrigin = if (openPopover == OnboardingPopoverKind.AIRPORT) {
+                TransformOrigin(1f, 1f)
+            } else {
+                TransformOrigin(1f, 0f)
+            },
+            animationSpec = tween(120)
+        ),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val maxPopoverHeightDp = 264.dp
+        val maxPopoverHeightPx = with(density) { maxPopoverHeightDp.toPx() }
+        val gapPx = with(density) { DsSpacing.sm.toPx() }
+        val safeTopPx = with(density) { 56.dp.toPx() }
+        val safeBottomMarginPx = with(density) { DsSpacing.dockClearance.toPx() }
+
+        val yOffsetPx = if (rootSize.height > 0) {
+            val maxAllowedY = (rootSize.height - maxPopoverHeightPx - safeBottomMarginPx).coerceAtLeast(safeTopPx)
+            when (openPopover) {
+                OnboardingPopoverKind.COUNTRY -> {
+                    val anchor = if (countryMoreBottomY > 0f) countryMoreBottomY + gapPx else rootSize.height * 0.42f
+                    anchor.coerceIn(safeTopPx, maxAllowedY)
+                }
+                OnboardingPopoverKind.AIRPORT -> {
+                    val anchorAbove = if (airportMoreTopY > 0f) {
+                        airportMoreTopY - maxPopoverHeightPx - gapPx
                     } else {
-                        val sections = geoCatalog.countriesGroupedZh(countryQuery)
-                        sections.forEach { section ->
-                            item(key = "hdr_${section.regionLabel}") {
-                                Text(
-                                    text = section.regionLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = palette.textMuted,
-                                    modifier = Modifier.padding(start = DsSpacing.md, top = DsSpacing.md, bottom = DsSpacing.xs)
-                                )
-                            }
-                            items(section.countries, key = { it.id }) { country ->
-                                val isSelected = country.id == selectedCountry?.id
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = DsSpacing.minTouchTarget)
-                                        .clip(RoundedCornerShape(DsRadius.sm))
-                                        .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .iosPressClickable {
-                                            selectedCountryId = country.id
-                                            if (country.airports.none { it.iata.equals(homeBase, ignoreCase = true) }) {
-                                                homeBase = country.airports.firstOrNull()?.iata ?: homeBase
-                                            }
-                                            showCountrySheet = false
-                                        }
-                                        .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = country.displayName(lang),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = if (isSelected) palette.accent else palette.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (isSelected) {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
+                        maxAllowedY
                     }
+                    anchorAbove.coerceIn(safeTopPx, maxAllowedY)
                 }
+                OnboardingPopoverKind.NONE -> safeTopPx
             }
+        } else {
+            with(density) { 240.dp.toPx() }
         }
-    }
 
-    if (isActiveTab && showAirportSheet && geoCatalog != null && selectedCountry != null) {
-        val filteredAirports = remember(geoCatalog, selectedCountry, airportQuery) {
-            geoCatalog.filterAirports(selectedCountry, airportQuery)
-        }
-        DsBottomSheet(
-            onDismissRequest = { showAirportSheet = false }
-        ) {
-            Column(
+        if (geoCatalog != null) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
+                    .fillMaxSize()
+                    .padding(end = DsSpacing.screenGutter),
+                contentAlignment = Alignment.TopEnd
             ) {
-                Text(
-                    text = "${Strings.t(lang, "settings.selectHomeBase")} · ${selectedCountry.displayName(lang)}",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(DsSpacing.md))
-                DsTextField(
-                    value = airportQuery,
-                    onValueChange = { airportQuery = it },
-                    placeholder = Strings.t(lang, "settings.searchAirport"),
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) }
-                )
-                Spacer(Modifier.height(DsSpacing.md))
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(DsSpacing.xs)
-                ) {
-                    items(filteredAirports, key = { it.iata }) { apt ->
-                        val isSelected = apt.iata.equals(homeBase, ignoreCase = true)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = DsSpacing.minTouchTarget)
-                                .clip(RoundedCornerShape(DsRadius.sm))
-                                .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
-                                .iosPressClickable {
-                                    homeBase = apt.iata
-                                    showAirportSheet = false
-                                }
-                                .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DsSpacing.md)
-                        ) {
-                            Text(
-                                text = apt.iata,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (isSelected) palette.accent else palette.textPrimary
-                            )
-                            Text(
-                                text = apt.displayCity(lang),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isSelected) palette.accent else palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                            }
+                NarrowIosFloatingPopover(
+                    kind = openPopover,
+                    lang = lang,
+                    catalog = geoCatalog,
+                    selectedCountry = selectedCountry,
+                    selectedBaseIata = homeBase,
+                    query = popoverQuery,
+                    onQueryChange = { popoverQuery = it },
+                    onSelectCountry = { cid ->
+                        selectedCountryId = cid
+                        val c = geoCatalog.byId[cid]
+                        if (c != null && c.airports.none { it.iata.equals(homeBase, ignoreCase = true) }) {
+                            homeBase = c.airports.firstOrNull()?.iata ?: homeBase
                         }
-                    }
-                }
+                        openPopover = OnboardingPopoverKind.NONE
+                    },
+                    onSelectAirport = { iata ->
+                        homeBase = iata
+                        openPopover = OnboardingPopoverKind.NONE
+                    },
+                    modifier = Modifier
+                        .offset { IntOffset(0, yOffsetPx.roundToInt()) }
+                        .width(232.dp)
+                        .heightIn(max = maxPopoverHeightDp)
+                )
             }
         }
     }
-
+    }
 }
 
 @Composable

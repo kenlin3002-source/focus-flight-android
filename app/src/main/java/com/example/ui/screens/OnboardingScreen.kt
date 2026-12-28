@@ -998,7 +998,7 @@ private fun LiveMiniPassportCard(
 }
 
 @Composable
-private fun NarrowIosFloatingPopover(
+internal fun NarrowIosFloatingPopover(
     kind: OnboardingPopoverKind,
     lang: AppLang,
     catalog: OnboardingGeoCatalog,
