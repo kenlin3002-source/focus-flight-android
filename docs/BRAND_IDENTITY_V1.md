@@ -1,7 +1,7 @@
 # Brand Identity & Launch Experience Spec（三要素終極定案）
 
-> **狀態**：品牌三要素（**`ENTING STUDIO`** × **Option C 舷窗 Logo** × **`SEAT | 31F` Barlow 標準字**）已 100% 定案；接下來確認 1.4 秒原生載入體驗後即可開分支實裝。  
-> **母品牌**：`ENTING STUDIO`（設計資產存於 `D:\vibecoding-md\ENTING-Studio`）
+> **狀態**：品牌三要素（**`ENTING STUDIO`** × **Option C 舷窗 Logo** × **`SEAT | 31F` Barlow 標準字**）、Mode 2 × Exit A 原生啟動體驗、4 套雙模式主題與 3 步首次導入流程皆已 **100% 定案並合併進 `main`**（Issues `#1`, `#7`, `#12`, `#15`）。  
+> **母品牌與外部主檔庫**：`ENTING STUDIO`（設計主檔與互動原型統一歸檔於 `D:\vibecoding-md\ENTING-Studio\Seat-31F\`）
 
 ---
 
@@ -17,13 +17,13 @@
 
 ---
 
-## 2. 啟動體驗與載入動畫規劃（待實裝）
+## 2. 啟動體驗與載入動畫規格（已實裝 — Issue #7）
 
-### 現況痛點（已定位）
-1. **系統圓形醜圖示**：Android 12+ 系統 Splash 會將 `ic_launcher_foreground.xml` 裁成圓形，現有前景塞了整張花俏漸層圖導致顯示突兀。
-2. **1–2 秒通用轉圈**：`MainActivity.kt` 在 `ui.isLoadingDb` 讀取離線 58,666 條航線資料期間顯示預設 `CircularProgressIndicator`（`載入航圖資料…`）。
+### 解決之原版痛點
+1. **消除系統圓形邊界**：Android 12+ 系統 Splash 會將 `ic_launcher_foreground.xml` 裁成圓形，原版前景帶漸層方框會顯得突兀。
+2. **消除通用轉圈圈**：原版 `MainActivity.kt` 在 `ui.isLoadingDb` 讀取離線 58,666 條航線資料期間顯示預設 `CircularProgressIndicator`。
 
-### 升級目標（已定案：Mode 2 × Exit A）
+### 定案規格（Mode 2 × Exit A）
 1. **Adaptive Icon 與系統 Splash 統一**：
    - 背景改為純色 `#0D0F14`，前景改為純向量 Option C 舷窗（不帶漸層方框），並設定 `windowSplashScreenBackground = #0D0F14`，消除突兀圓形邊界。
    - 同步更新 App 頂部欄圖示與 Monochrome 單色圖示。
@@ -48,7 +48,7 @@
 
 ## 4. 四套主題色票定案（對應 GitHub Issue #12）
 
-全面淘汰舊 `Sage`（濁綠）與 `Amber`（咖啡棕），改為 4 套高對比純淨深淺雙模式主題，並保留既有柔和漸層圓形票卡按鈕（互動預覽：`D:\vibecoding-md\Focus-Flight\seat_31f_theme_lab.html`）：
+全面淘汰舊 `Sage`（濁綠）與 `Amber`（咖啡棕），改為 4 套高對比純淨深淺雙模式主題，並保留既有柔和漸層圓形票卡按鈕（互動預覽：`D:\vibecoding-md\ENTING-Studio\Seat-31F\prototypes\seat_31f_theme_lab.html`）：
 
 | 順序 | Enum / ID | 繁中 / EN | Dark 主基調 & 強調色 | Light 主基調 & 強調色 | 舊 ID 遷移 |
 | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -62,9 +62,9 @@
 
 ---
 
-## 5. 首次導入與登入體驗定案（3 步精簡版）
+## 5. 首次導入與登入體驗定案（3 步精簡版，已實裝 — Issue #15）
 
-> 互動原型參考：`D:\vibecoding-md\Focus-Flight\seat_31f_onboarding_prototype.html`  
+> 互動原型參考：`D:\vibecoding-md\ENTING-Studio\Seat-31F\prototypes\seat_31f_onboarding_prototype.html`  
 > 顯示時機：僅在首次開啟（`hasCompletedOnboarding == false`）時顯示一次，完成後寫入 DataStore 永不再重複打擾。
 
 1. **Step 1 · 直接登入頁（Sign-In First）**：
