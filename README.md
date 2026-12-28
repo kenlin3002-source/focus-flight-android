@@ -22,11 +22,13 @@ A real-time 1:1 aviation focus timer and flight logbook by **ENTING STUDIO**, bu
 - **Automated Testing & CI**: Comprehensive JVM & Robolectric real-dataset unit tests covering `AviationEngine`, `AnalyticsEngine`, 3 operation modes, ground-stop rest, persistence/migrations, and i18n. GitHub Actions CI automatically runs build and unit tests on every PR and push to `main`:
   ```bash
   ./gradlew assembleDebug --no-daemon
+  ./gradlew assembleRelease --no-daemon
   ./gradlew testDebugUnitTest --no-daemon
   ```
 
 ## Documentation
 - [PROJECT.md](PROJECT.md) — Architecture, module map, design system, offline dataset, testing, and roadmap (SSOT).
 - [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md) — `SEAT | 31F` brand identity, Option C cabin-window vector logo, 4 themes, native launch experience, and 3-step onboarding spec.
+- [docs/DESIGN_SYSTEM_V1.md](docs/DESIGN_SYSTEM_V1.md) — UI Design System Constitution v1.0 / v1.1 (4pt grid, 6-tier concentric radius, integer typography, canonical Liquid Glass primitives, governance rules).
 - [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md) — 3 operation modes UI (`Airline / Private / Air Force`), unified boarding pass, dual-track landing rest flow, and 55-aircraft categorized WebP spec.
 - [GEMINI.md](GEMINI.md) — AI collaboration rules and `Issue → Branch → PR` workflow.

@@ -1,6 +1,6 @@
 # Seat 31F (Focus Flight Android) — 專案架構與規格書（`PROJECT.md`）
 
-> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，執飛模式與機隊視覺定案見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
+> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，UI 設計系統憲法見 [docs/DESIGN_SYSTEM_V1.md](docs/DESIGN_SYSTEM_V1.md)，執飛模式與機隊視覺定案見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
 
 ---
 
@@ -32,18 +32,22 @@ focus-flight-android/
 ├── GEMINI.md                        # AI 協作鐵律與 Issue → Branch → PR 流程
 ├── docs/
 │   ├── BRAND_IDENTITY_V1.md         # Seat 31F 品牌三要素、Option C Logo 與啟動動畫規格
+│   ├── DESIGN_SYSTEM_V1.md          # UI 設計系統憲法 v1.0 / v1.1（4pt 格線、6 階圓角、字級、共用元件與治理條款）
 │   ├── UI_MODES_AND_FLEET_SPEC.md   # #18/#19/#20 執飛模式融合（Card 2 下拉）、零大改登機證與機隊側視圖規格
 │   └── assets/app_logo_v1.svg       # Option C 極簡舷窗向量原檔
-├── .github/workflows/ci.yml         # Android CI（assembleDebug + testDebugUnitTest）
+├── .github/workflows/ci.yml         # Android CI（assembleDebug + assembleRelease + testDebugUnitTest）
 ├── firebase.json / firestore.rules  # Firebase / Firestore 安全規則與設定
+├── keystore.properties.example      # Release 正式簽章設定範本（實際 keystore.properties 不入版控）
 └── app/
-    ├── build.gradle.kts             # 依賴、SDK 版本、debug/release 建置設定
+    ├── build.gradle.kts             # 依賴、SDK 版本、debug/release（R8 + Baseline Profile）建置設定
+    ├── proguard-rules.pro           # R8 / ProGuard 規則（kotlinx.serialization、Room、Firestore、timer）
     └── src/
         ├── main/
-        │   ├── assets/              # 離線航空資料庫、機型側視圖、航空 Logo
-        │   ├── res/                 # Option C 舷窗向量 Icon、Barlow/Inter/JetBrains Mono 字型、Enting Studio 向量標誌
+        │   ├── baseline-prof.txt    # ART Baseline Profile 規則（冷啟動與 3 主分頁熱路徑）
+        │   ├── assets/              # 離線航空資料庫、機型側視圖（52/55 WebP）、航空 Logo
+        │   ├── res/                 # Option C 舷窗向量 Icon、Barlow/Inter/JetBrains Mono 字型、Enting Studio 向量標誌、備份排除規則
         │   └── java/com/example/    # 原生 Kotlin + Compose 原始碼
-        └── test/java/com/example/   # JVM + Robolectric 自動化單元與 Compose UI 測試
+        └── test/java/com/example/   # JVM + Robolectric 自動化單元與 Compose UI 測試（110 項）
 ```
 
 ### 原始碼分層（`app/src/main/java/com/example/`）
@@ -60,7 +64,7 @@ focus-flight-android/
 | **雲端同步** | `data/CloudSyncRepository.kt` | `GoogleAuthHelper`＋ Firestore `users/{uid}` 與 `users/{uid}/flights` 雙向同步 |
 | **音效引擎** | `audio/CabinAudioEngine.kt` | 原生 `AudioTrack` 座艙白噪音與 HI-LO 安全帶提示音 |
 | **多語系** | `i18n/Strings.kt` | 繁體中文（`ZH_HANT`）與英文（`EN`）即時切換字典 |
-| **設計系統** | `ui/theme/Color.kt`, `Theme.kt`, `IosComponents.kt`, `Type.kt` | iOS 26 Liquid Glass 元件、4 套暖色深淺主題、Barlow + Inter + JetBrains Mono 字型系統 |
+| **設計系統** | `ui/theme/DesignTokens.kt`, `Color.kt`, `Theme.kt`, `IosComponents.kt`, `Type.kt` | Design System v1.0/v1.1 Token（`DsSpacing` / `DsRadius` / `DsSeats`）、共用元件庫（`DsTextField`、`DsChip`、`DsBottomSheet`、`DsConfirmDialog`、`DsThemeOptionCard`、`DsEmptyStateCard`、`DsFloatingMenu`）、4 套深淺主題、Barlow + Inter + JetBrains Mono 字型系統 |
 | **主要畫面** | `ui/screens/DispatchScreen.kt`, `CockpitScreen.kt`, `LogbookScreen.kt`, `ExploreHubScreen.kt`, `ExploreSettingsSubView.kt` | 航班規劃、1:1 座艙、飛行日誌分析、航空館／設定／Enting Studio 關於頁 |
 | **視覺元件** | `ui/components/Seat31FBrand.kt`, `RadarMapCanvas.kt`, `Globe3DCanvas.kt`, `AnalyticsCharts.kt`, `BoardingPassSheet.kt`, `AviationBadges.kt` | Seat 31F 品牌鎖定／原生動態啟動頁、Canvas 雷達圖、3D 正交地球儀、統計圖表、電子登機證、單色標籤向量圖示 |
 | **開發預覽** | `ui/previews/FocusFlightPreviews.kt` | Compose `@Preview` 集合，支援側邊面板即時檢視 UI |
@@ -72,7 +76,7 @@ focus-flight-android/
 - **資料庫（`app/src/main/assets/data/`）**：
   - `airports.json`（5,467 機場）、`routes.json`（58,666 航段）、`airlines.json`（597 航空）、`navaids.json`（1,992 VOR/DME）、`aircraft.json`（55 機型：商業民航 36 ＋ 私人包機 9 ＋ 軍機 10）、`airways.json`（26 條真實 ATS／PACOTS／NAT 航路）、`schedules.json`（真實班表、同城機場群組與航線機型覆寫）、`world_map.json`（Natural Earth 海岸線）。
 - **圖資與字型**：
-  - `assets/aircraft/`：採分類子目錄儲存（`commercial/`、`private/`、`military/fighter/`、`military/transport/`），引擎支援遞迴掃描與 `.webp` 優先熱替換（統一規格為 `820 × 240` 透明 WebP `q=90`；Part 1 首批 29 張已合併並移除舊 17 張 PNG，Part 2 23 張與 Part 3 最後 3 張分批熱替換，詳見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)）。
+  - `assets/aircraft/`：採分類子目錄儲存（`commercial/`、`private/`、`military/fighter/`、`military/transport/`），引擎支援遞迴掃描與 `.webp` 優先熱替換（統一規格為 `820 × 240` 透明 WebP `q=90`；Part 1 首批 29 張與 Part 2 23 張已合併進 `main`，累計 **52 / 55 架（95%）**，僅餘 Part 3 最後 3 架民航細分機型，詳見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)）。
   - `assets/logos/`：透明航空 Logo（PNG / SVG）。
   - `res/font/`：`Barlow`（Regular / SemiBold，品牌標準字）與 `Inter` / `JetBrains Mono`（Regular / Medium / SemiBold / Bold）。
   - `res/drawable/` & `res/mipmap-*/`：Seat 31F Option C 極簡舷窗向量圖示（`ic_seat31f_mark.xml`、純向量 Adaptive Foreground / Monochrome + 全密度 Mipmap + Android 12+ `#0D0F14` 系統 Splash）與 Enting Studio 向量標誌（`ic_enting_studio_mark.xml`）。
@@ -96,12 +100,13 @@ focus-flight-android/
 ### 自動化測試（位於 `app/src/test/java/com/example/`）
 - **核心引擎與真實資料集稽核**：`AviationEngineUnitTest.kt`、`AnalyticsEngineUnitTest.kt`、`AviationEngineRealDatasetAuditTest.kt`（Robolectric SDK 36 驗證 5,467 機場 / 58,666 航段）、`AviationAndAnalyticsTest.kt`、`AviationRepositoryStartupTest.kt`。
 - **執飛模式、航路與物理驗證**：`CivilRoutingFoundationTest.kt`（#17）、`FleetExpansionModelTest.kt`（#18）、`CharterPrivateRoutingTest.kt`（#19）、`LandingGroundStopTest.kt`（#24）、`HighTerrainAndMilitaryModeTest.kt`（#20）。
-- **持久化、多語系與 UI 回歸**：`LocalPersistenceAndI18nTest.kt`（含 Room `MIGRATION_1_2` 與舊版 JSON 相容）、`FlightTimerPersistenceTest.kt`、`OnboardingGeoCatalogTest.kt`、`TopBarScrollBehaviorUnitTest.kt`、`BoardingPassAndUiFixTest.kt`。
+- **持久化、多語系、效能、背景與 UI 回歸**：`LocalPersistenceAndI18nTest.kt`（含 Room `MIGRATION_1_2` 與舊版 JSON 相容）、`FlightTimerPersistenceTest.kt`、`OnboardingGeoCatalogTest.kt`、`TopBarScrollBehaviorUnitTest.kt`、`BoardingPassAndUiFixTest.kt`、`DispatchAsyncRaceGuardTest.kt`、`ServiceAudioAndNotificationTest.kt`、`CloudSyncAndPolishTest.kt`、`DesignSystemTokensTest.kt`（共 110 項自動化測試）。
 
 ### 常用指令與 CI
 - **CI（`.github/workflows/ci.yml`）**：PR 與 `main` push 自動執行：
   ```bash
   ./gradlew assembleDebug --no-daemon --stacktrace
+  ./gradlew assembleRelease --no-daemon --stacktrace
   ./gradlew testDebugUnitTest --no-daemon --stacktrace
   ```
 - **Windows 開發備註**：`gradle.properties` 使用 `-Dfile.encoding=COMPAT` 以相容 Windows 中文使用者路徑下的 Gradle 9 測試執行器；Linux CI 自動使用 UTF-8，且資產讀取皆顯式指定 `Charsets.UTF_8`。
@@ -134,8 +139,10 @@ focus-flight-android/
   - 服務與音效穩定性：消除每秒通知 IPC、加入 Doze 喚醒鬧鐘、AudioFocus / 耳機拔出處理與備份規則。
   - 雲端同步與隱私細節：同步保留本機主題、加入刪除 Tombstone 與批次 `WriteBatch`、Release 日誌 PII 遮罩與動態版本號。
 
+- [x] **機隊分類 WebP 替換 Part 2**（Issue #30 / PR #42）：匯入 23 張分類 WebP（軍機全 10 架齊全 ＋ 民航 15 架），累計達 **52 / 55 架（95%）**。
+- [x] **Design System Constitution v1.0 / v1.1 全 App 對齊**（Issues #43 / #44 / PRs #46 / #47）：入庫 `docs/DESIGN_SYSTEM_V1.md` 並納入 `GEMINI.md` 治理條款；建立 `DesignTokens.kt` 與 7 個共用基礎元件（`DsTextField`、`DsChip`、`DsBottomSheet`、`DsConfirmDialog`、`DsThemeOptionCard`、`DsEmptyStateCard`、`DsFloatingMenu`）；全 App 統一 `16dp` 軸線、`DsSpacing` / `DsRadius` / 整數字級、`31F` 置首座位順序、Full-Bleed 卡片橫向列與設定頁 Onboarding 同款國家／主基地 Chips + 懸浮搜尋 Popover。
+
 ### 後續待辦（開新功能請先建 GitHub Issue）
-- [ ] **機隊分類 WebP 替換 Part 2（Issue #30）**：整合已完稿 23 張分類 WebP（軍機全 10 架齊全 ＋ 民航 15 架，累計達 52 / 55 架，純圖資熱替換零程式修改）。
 - [ ] **機隊分類 WebP 替換 Part 3（Issue #40）**：補齊最後 3 架民航細分機型（`b78x` / `a35k` / `b772`），達成全機隊 55 / 55 架 100% 獨立寫實棚拍覆蓋。
 - [ ] **未來成長與商業化機制預留（Pilot Rating 等級升級 × Seat 31F Pro 付費解鎖）**：後續另開獨立 Issue 設計「飛行時數晉升機長執照解鎖私人包機／軍機、或透過 Seat 31F Pro 付費立即全開（未解鎖仍可於機棚預覽真機，不破壞專注氛圍）」。現階段三模式預設全開放，僅預留輕量 `isOperationModeUnlocked(mode)` 判斷接口（預設 `true`）。
 - [ ] **Google Play 上架收尾（Issue #10）**：App 內刪帳號與隱私權合規、Play Store 商店視覺素材（`512×512` Icon、`1024×500` Feature Graphic、實機截圖套版）與實機完整流程驗收。
