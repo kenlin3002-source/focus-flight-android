@@ -401,7 +401,7 @@ fun Globe3DCanvas(
             // 5. Crisp Airport Pins & Collision-Culled IATA Pills
             val pillStyle = TextStyle(
                 color = Color.White,
-                fontSize = 9.5.sp,
+                fontSize = 10.sp,
                 fontFamily = MonoFont,
                 fontWeight = FontWeight.Bold
             )

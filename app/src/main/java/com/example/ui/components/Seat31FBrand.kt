@@ -220,7 +220,7 @@ internal fun Seat31FStudioFooter(
             text = "ENTING STUDIO",
             fontFamily = MonoFont,
             fontWeight = FontWeight.Medium,
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
             letterSpacing = 0.24.em,
             color = Seat31FInk,
             maxLines = 1,

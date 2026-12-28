@@ -976,7 +976,7 @@ internal fun IosLiquidFloatingTabBar(
                                 Text(
                                     text = if (logCount > 99) "99+" else "$logCount",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 8.sp,
+                                        fontSize = 10.sp,
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Bold
                                     ),

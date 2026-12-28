@@ -155,18 +155,17 @@ fun ExploreSettingsSubView(
                 Triple(LiquidPalettes.of(LiquidThemeId.TITANIUM, palette.isDark), Strings.t(lang, "theme.titanium"), null),
                 Triple(LiquidPalettes.of(LiquidThemeId.BLUE_HOUR, palette.isDark), Strings.t(lang, "theme.blue_hour"), null)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)) {
                 themeItems.chunked(2).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                     ) {
-                        rowItems.forEach { (themePal, label, badge) ->
-                            ThemeOptionPill(
-                                themePal = themePal,
-                                label = label,
-                                isSelected = themePal.id == currentTheme,
-                                badge = badge,
+                        rowItems.forEach { (themePal, label, _) ->
+                            DsThemeOptionCard(
+                                title = label,
+                                themePalette = themePal,
+                                selected = themePal.id == currentTheme,
                                 onClick = { vm.setTheme(themePal.id.id) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -402,26 +401,19 @@ fun ExploreSettingsSubView(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(DsSpacing.md))
             Text(Strings.t(lang, "settings.defaultSeat"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(DsSpacing.sm))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
-                listOf("01A", "04K", "12A", "24C", "31F").forEach { seat ->
-                    LiquidTonalSurface(
+                DsSeats.canonicalOrder.forEach { seat ->
+                    DsChip(
+                        label = Strings.t(lang, "dispatch.seat.$seat"),
                         selected = defaultSeat == seat,
-                        cornerRadius = 999.dp,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                         onClick = { defaultSeat = seat }
-                    ) {
-                        Text(
-                            Strings.t(lang, "dispatch.seat.$seat"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (defaultSeat == seat) palette.accent else palette.textPrimary
-                        )
-                    }
+                    )
                 }
             }
 
@@ -503,102 +495,65 @@ fun ExploreSettingsSubView(
     }
 
     if (isActiveTab && showResetLocConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetLocConfirm = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "settings.resetLocBtn"), color = palette.textPrimary) },
-            text = { Text(Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to acc.homeBase)), color = palette.textSecondary) },
-            confirmButton = {
-                TextButton(onClick = { vm.unlockLocationToHomeBase(); showResetLocConfirm = false }) {
-                    Text(Strings.t(lang, "common.confirm"), color = palette.accent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetLocConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.textSecondary) }
-            }
+        DsConfirmDialog(
+            title = Strings.t(lang, "settings.resetLocBtn"),
+            message = Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to acc.homeBase)),
+            confirmText = Strings.t(lang, "common.confirm"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            onConfirm = { vm.unlockLocationToHomeBase(); showResetLocConfirm = false },
+            onDismiss = { showResetLocConfirm = false }
         )
     }
 
     if (isActiveTab && showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "settings.clearLogBtn"), color = palette.textPrimary) },
-            text = {
-                Text(
-                    if (lang == AppLang.EN) "Remove all locally stored flights?" else "確定清空本機所有飛行日誌？",
-                    color = palette.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.clearLocalLogbook(); showClearConfirm = false }) {
-                    Text(Strings.t(lang, "common.confirm"), color = palette.semanticRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.accent) }
-            }
+        DsConfirmDialog(
+            title = Strings.t(lang, "settings.clearLogBtn"),
+            message = if (lang == AppLang.EN) "Remove all locally stored flights?" else "確定清空本機所有飛行日誌？",
+            confirmText = Strings.t(lang, "common.confirm"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            isDestructive = true,
+            onConfirm = { vm.clearLocalLogbook(); showClearConfirm = false },
+            onDismiss = { showClearConfirm = false }
         )
     }
 
     if (isActiveTab && showFactoryConfirm) {
-        AlertDialog(
-            onDismissRequest = { showFactoryConfirm = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "settings.factoryResetBtn"), color = palette.semanticRed) },
-            text = { Text(Strings.t(lang, "settings.factoryResetConfirm"), color = palette.textSecondary) },
-            confirmButton = {
-                TextButton(onClick = { vm.factoryResetLocalData(); showFactoryConfirm = false }) {
-                    Text(Strings.t(lang, "common.confirm"), color = palette.semanticRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFactoryConfirm = false }) { Text(Strings.t(lang, "common.cancel"), color = palette.accent) }
-            }
+        DsConfirmDialog(
+            title = Strings.t(lang, "settings.factoryResetBtn"),
+            message = Strings.t(lang, "settings.factoryResetConfirm"),
+            confirmText = Strings.t(lang, "common.confirm"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            isDestructive = true,
+            onConfirm = { vm.factoryResetLocalData(); showFactoryConfirm = false },
+            onDismiss = { showFactoryConfirm = false }
         )
     }
 
     if (isActiveTab && showCountrySheet && geoCatalog != null) {
-        val sheetFieldColors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = palette.accent,
-            unfocusedBorderColor = Color.Transparent,
-            focusedContainerColor = palette.tonalFill,
-            unfocusedContainerColor = palette.tonalFill,
-            focusedTextColor = palette.textPrimary,
-            unfocusedTextColor = palette.textPrimary
-        )
-        ModalBottomSheet(
-            onDismissRequest = { showCountrySheet = false },
-            containerColor = palette.sheetBg,
-            contentColor = palette.textPrimary
+        DsBottomSheet(
+            onDismissRequest = { showCountrySheet = false }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
             ) {
                 Text(
                     text = Strings.t(lang, "settings.selectCountry"),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(DsSpacing.md))
+                DsTextField(
                     value = countryQuery,
                     onValueChange = { countryQuery = it },
-                    placeholder = { Text(Strings.t(lang, "settings.searchCountry")) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = sheetFieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = Strings.t(lang, "settings.searchCountry"),
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 LazyColumn(
                     modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(DsSpacing.xs)
                 ) {
                     if (lang == AppLang.EN) {
                         val list = geoCatalog.countriesSortedEn(countryQuery)
@@ -607,7 +562,8 @@ fun ExploreSettingsSubView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .heightIn(min = DsSpacing.minTouchTarget)
+                                    .clip(RoundedCornerShape(DsRadius.sm))
                                     .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
                                     .iosPressClickable {
                                         selectedCountryId = country.id
@@ -616,7 +572,7 @@ fun ExploreSettingsSubView(
                                         }
                                         showCountrySheet = false
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -643,7 +599,7 @@ fun ExploreSettingsSubView(
                                     text = section.regionLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = palette.textMuted,
-                                    modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp)
+                                    modifier = Modifier.padding(start = DsSpacing.md, top = DsSpacing.md, bottom = DsSpacing.xs)
                                 )
                             }
                             items(section.countries, key = { it.id }) { country ->
@@ -651,7 +607,8 @@ fun ExploreSettingsSubView(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .heightIn(min = DsSpacing.minTouchTarget)
+                                        .clip(RoundedCornerShape(DsRadius.sm))
                                         .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
                                         .iosPressClickable {
                                             selectedCountryId = country.id
@@ -660,7 +617,7 @@ fun ExploreSettingsSubView(
                                             }
                                             showCountrySheet = false
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -687,66 +644,51 @@ fun ExploreSettingsSubView(
     }
 
     if (isActiveTab && showAirportSheet && geoCatalog != null && selectedCountry != null) {
-        val sheetFieldColors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = palette.accent,
-            unfocusedBorderColor = Color.Transparent,
-            focusedContainerColor = palette.tonalFill,
-            unfocusedContainerColor = palette.tonalFill,
-            focusedTextColor = palette.textPrimary,
-            unfocusedTextColor = palette.textPrimary
-        )
         val filteredAirports = remember(geoCatalog, selectedCountry, airportQuery) {
             geoCatalog.filterAirports(selectedCountry, airportQuery)
         }
-        ModalBottomSheet(
-            onDismissRequest = { showAirportSheet = false },
-            containerColor = palette.sheetBg,
-            contentColor = palette.textPrimary
+        DsBottomSheet(
+            onDismissRequest = { showAirportSheet = false }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
             ) {
                 Text(
                     text = "${Strings.t(lang, "settings.selectHomeBase")} · ${selectedCountry.displayName(lang)}",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(DsSpacing.md))
+                DsTextField(
                     value = airportQuery,
                     onValueChange = { airportQuery = it },
-                    placeholder = { Text(Strings.t(lang, "settings.searchAirport")) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = sheetFieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = Strings.t(lang, "settings.searchAirport"),
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textMuted) }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(DsSpacing.md))
                 LazyColumn(
                     modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(DsSpacing.xs)
                 ) {
                     items(filteredAirports, key = { it.iata }) { apt ->
                         val isSelected = apt.iata.equals(homeBase, ignoreCase = true)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .heightIn(min = DsSpacing.minTouchTarget)
+                                .clip(RoundedCornerShape(DsRadius.sm))
                                 .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
                                 .iosPressClickable {
                                     homeBase = apt.iata
                                     showAirportSheet = false
                                 }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                .padding(horizontal = DsSpacing.md, vertical = DsSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(DsSpacing.md)
                         ) {
                             Text(
                                 text = apt.iata,
@@ -1006,7 +948,7 @@ private fun EntingStudioLockup(
             text = label.uppercase(),
             fontFamily = MonoFont,
             fontWeight = FontWeight.Medium,
-            fontSize = 13.5.sp,
+            fontSize = 14.sp,
             letterSpacing = 0.22.em,
             color = palette.textPrimary,
             maxLines = 1,
@@ -1072,55 +1014,6 @@ private fun SettingsActionRow(
         Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, modifier = Modifier.weight(1f))
         if (showChevron) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun ThemeOptionPill(
-    themePal: LiquidGlassPalette,
-    label: String,
-    isSelected: Boolean,
-    badge: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    LiquidTonalSurface(
-        selected = isSelected,
-        accentColor = themePal.accent,
-        cornerRadius = 20.dp,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 54.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(themePal.swatchColors))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isSelected) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                }
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
-                color = palette.textPrimary,
-                maxLines = 1,
-                modifier = Modifier.weight(1f)
-            )
-            if (!badge.isNullOrBlank()) {
-                IosBadgePill(text = badge, color = themePal.accent)
-            }
         }
     }
 }

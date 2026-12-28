@@ -242,13 +242,14 @@ fun BoardingPassSheet(
                                 }
                                 Box(
                                     modifier = Modifier
+                                        .heightIn(min = 40.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (isActiveLeg) palette.accent.copy(alpha = if (palette.isDark) 0.22f else 0.16f)
                                             else Color.Transparent
                                         )
-                                        .clickable { onSelectLeg(idx) }
-                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                        .iosPressClickable { onSelectLeg(idx) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
                                         .testTag("bp_leg_chip_$idx"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -256,8 +257,7 @@ fun BoardingPassSheet(
                                         text = legLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = MonoFont,
-                                            fontWeight = if (isActiveLeg) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 11.sp
+                                            fontWeight = if (isActiveLeg) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = if (isActiveLeg) palette.accent else palette.textPrimary,
                                         maxLines = 1,
@@ -277,8 +277,7 @@ fun BoardingPassSheet(
                                         text = "· $stopText",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = MonoFont,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 10.5.sp
+                                            fontWeight = FontWeight.SemiBold
                                         ),
                                         color = palette.accent,
                                         maxLines = 1,
@@ -292,8 +291,8 @@ fun BoardingPassSheet(
                 }
 
                 // Crisp e-Boarding Pass Ticket with genuine transparent punched notches
-                val ticketShape = RoundedCornerShape(26.dp)
-                val ticketSurface = if (palette.isDark) Color(0xFF1F222A) else Color.White
+                val ticketShape = RoundedCornerShape(DsRadius.lg)
+                val ticketSurface = palette.ticketSurface
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -455,7 +454,7 @@ fun BoardingPassSheet(
                             ) {
                                 Text(
                                     text = "PASSENGER",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = palette.textMuted
                                 )
                                 Icon(
@@ -531,7 +530,7 @@ fun BoardingPassSheet(
                                     text = plan.corridor.atsRouteString.ifBlank {
                                         plan.corridor.waypoints.joinToString(" ") { it.ident }
                                     },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                     color = palette.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -547,7 +546,7 @@ fun BoardingPassSheet(
                         ) {
                             Text(
                                 text = "STATUS CONFIRMED · ${plan.baggage}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted,
                                 maxLines = 1,
                                 softWrap = false,
@@ -641,7 +640,7 @@ fun BoardingPassSheet(
                             }
                             Text(
                                 text = plan.bcbpString.ifBlank { " " },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 8.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -760,7 +759,7 @@ private fun BpField(label: String, value: String, highlight: Color? = null, alig
     Column(horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             color = palette.textMuted
         )
         Text(

@@ -1049,26 +1049,17 @@ fun DispatchScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary
                 )
-                Spacer(Modifier.height(8.dp))
-                val seatKeys = listOf("01A", "04K", "12A", "24C", "31F")
+                Spacer(Modifier.height(DsSpacing.sm))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
-                    seatKeys.forEach { seat ->
-                        val isSel = d.selectedSeat == seat
-                        LiquidTonalSurface(
-                            selected = isSel,
-                            cornerRadius = 999.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    DsSeats.canonicalOrder.forEach { seat ->
+                        DsChip(
+                            label = Strings.t(lang, "dispatch.seat.$seat"),
+                            selected = d.selectedSeat == seat,
                             onClick = { vm.selectSeat(seat) }
-                        ) {
-                            Text(
-                                text = Strings.t(lang, "dispatch.seat.$seat"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isSel) palette.accent else palette.textPrimary
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -1186,7 +1177,7 @@ fun DispatchScreen(
                                     )
                                     Text(
                                         text = lockReason ?: ac.name.substringAfter(' '),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                         color = palette.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1441,7 +1432,7 @@ fun DispatchScreen(
                                     )
                                     else -> AviationEngine.AIR_FORCE_SEAT_PILOT
                                 },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1467,7 +1458,7 @@ fun DispatchScreen(
                                 } else {
                                     "On-Demand"
                                 },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1485,7 +1476,7 @@ fun DispatchScreen(
                             )
                             Text(
                                 text = "${selectedLeg.origin.tzLabel()} → ${selectedLeg.dest.tzLabel()}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1507,29 +1498,16 @@ fun DispatchScreen(
 
     // Reset Location Confirmation Dialog
     if (isActiveTab && showResetLocConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetLocConfirm = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "dispatch.locked.reset"), color = palette.textPrimary) },
-            text = {
-                Text(
-                    Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to ui.account.homeBase)),
-                    color = palette.textSecondary
-                )
+        DsConfirmDialog(
+            title = Strings.t(lang, "dispatch.locked.reset"),
+            message = Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to ui.account.homeBase)),
+            confirmText = Strings.t(lang, "common.confirm"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            onConfirm = {
+                vm.unlockLocationToHomeBase()
+                showResetLocConfirm = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.unlockLocationToHomeBase()
-                    showResetLocConfirm = false
-                }) {
-                    Text(Strings.t(lang, "common.confirm"), color = palette.accent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetLocConfirm = false }) {
-                    Text(Strings.t(lang, "common.cancel"), color = palette.textSecondary)
-                }
-            }
+            onDismiss = { showResetLocConfirm = false }
         )
     }
 
@@ -1581,46 +1559,24 @@ fun DispatchScreen(
 
     // Polite Deferred Notification Permission Rationale (only before first departure on Android 13+)
     if (isActiveTab && showNotifRationale) {
-        AlertDialog(
-            onDismissRequest = { showNotifRationale = false },
-            containerColor = palette.sheetBg,
-            title = {
-                Text(
-                    text = Strings.t(lang, "notif.rationale.title"),
-                    color = palette.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = Strings.t(lang, "notif.rationale.body"),
-                    color = palette.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showNotifRationale = false
-                        vm.markNotificationPermissionPrompted()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            vm.boardAndDepart()
-                        }
-                    }
-                ) {
-                    Text(Strings.t(lang, "notif.rationale.allow"), color = palette.accent)
+        DsConfirmDialog(
+            title = Strings.t(lang, "notif.rationale.title"),
+            message = Strings.t(lang, "notif.rationale.body"),
+            confirmText = Strings.t(lang, "notif.rationale.allow"),
+            dismissText = Strings.t(lang, "notif.rationale.skip"),
+            onConfirm = {
+                showNotifRationale = false
+                vm.markNotificationPermissionPrompted()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    vm.boardAndDepart()
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showNotifRationale = false
-                        vm.markNotificationPermissionPrompted()
-                        vm.boardAndDepart()
-                    }
-                ) {
-                    Text(Strings.t(lang, "notif.rationale.skip"), color = palette.textSecondary)
-                }
+            onDismiss = {
+                showNotifRationale = false
+                vm.markNotificationPermissionPrompted()
+                vm.boardAndDepart()
             }
         )
     }
@@ -1839,7 +1795,7 @@ private fun SpecMiniTile(label: String, value: String, unit: String, modifier: M
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textMuted,
                 maxLines = 1
             )
@@ -1852,7 +1808,7 @@ private fun SpecMiniTile(label: String, value: String, unit: String, modifier: M
             )
             Text(
                 text = unit,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textMuted,
                 maxLines = 1
             )
