@@ -1,6 +1,6 @@
 # Seat 31F (Focus Flight Android) — 專案架構與規格書（`PROJECT.md`）
 
-> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌規格見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，執飛模式與機隊視覺定案見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
+> 本文件為 **Seat 31F**（原 Focus Flight Android）的單一事實來源（Single Source of Truth），隨程式碼同步進 Git 版本控制；品牌識別憲法見 [docs/BRAND_IDENTITY_V1.md](docs/BRAND_IDENTITY_V1.md)，UI 設計系統憲法見 [docs/DESIGN_SYSTEM_V1.md](docs/DESIGN_SYSTEM_V1.md)，執飛模式與機隊視覺定案見 [docs/UI_MODES_AND_FLEET_SPEC.md](docs/UI_MODES_AND_FLEET_SPEC.md)，AI 協作流程規範請見 [GEMINI.md](GEMINI.md)，對外簡介請見 [README.md](README.md)。
 
 ---
 
@@ -31,7 +31,8 @@ focus-flight-android/
 ├── PROJECT.md                       # 本文件：架構、設計系統、資料規格與演進紀錄
 ├── GEMINI.md                        # AI 協作鐵律與 Issue → Branch → PR 流程
 ├── docs/
-│   ├── BRAND_IDENTITY_V1.md         # Seat 31F 品牌三要素、Option C Logo 與啟動動畫規格
+│   ├── BRAND_IDENTITY_V1.md         # Seat 31F 品牌三要素、Option C Logo 與啟動動畫規格（鎖定）
+│   ├── DESIGN_SYSTEM_V1.md          # Seat 31F UI 設計憲法（4pt 格線、同心圓角、字級、元件庫與治理鐵律）
 │   ├── UI_MODES_AND_FLEET_SPEC.md   # #18/#19/#20 執飛模式融合（Card 2 下拉）、零大改登機證與機隊側視圖規格
 │   └── assets/app_logo_v1.svg       # Option C 極簡舷窗向量原檔
 ├── .github/workflows/ci.yml         # Android CI（assembleDebug + testDebugUnitTest）

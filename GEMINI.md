@@ -11,8 +11,9 @@ description: Focus Flight Android 專案 AI 協作規則與開發流程（Issue 
 ## 1. AI 開工讀取順序（按需載入，不浪費 Context）
 
 1. 優先讀 `PROJECT.md`，確認目前架構、版本、不可破壞邊界與待辦方向。
-2. 確認目前的 git 分支與待辦 Issue（不要直接站在 `main` 上改功能）。
-3. 僅在需要對照舊網頁版歷史細節、且本機存在 `_web_reference/` 時，才按需讀取對應檔案。
+2. 凡涉及介面版面、間距、圓角、字級、元件或視覺修改，**必讀 `docs/DESIGN_SYSTEM_V1.md`（UI 設計憲法）** 與 `docs/BRAND_IDENTITY_V1.md`（品牌憲法）。
+3. 確認目前的 git 分支與待辦 Issue（不要直接站在 `main` 上改功能）。
+4. 僅在需要對照舊網頁版歷史細節、且本機存在 `_web_reference/` 時，才按需讀取對應檔案。
 
 ---
 
@@ -21,6 +22,7 @@ description: Focus Flight Android 專案 AI 協作規則與開發流程（Issue 
 - **不自己 merge、不直接 `push main`**，未經使用者明確指示不執行 `git push`。
 - **一 issue 一 branch 一 PR**：diff 保持小到一次看得完；小／中任務 PR 寫 `Closes #編號`，大任務（Epic）第一版 PR 寫 `Part of #編號`。
 - **不撞檔**：平行處理時，絕不讓兩個 agent 改同一個檔案。
+- **嚴守 UI 設計憲法（`docs/DESIGN_SYSTEM_V1.md`）**：禁止未先與【美術／體驗總監】討論並修訂憲法就擅自調整間距、圓角、字級、色票或另造平行 UI 元件；所有畫面必須引用集中 Token，嚴禁硬編碼魔法數字。
 - **保留後端與發佈設定**：絕不破壞 `applicationId = "com.aistudio.focusflight.kxfqzm"`、`app/google-services.json`、`CloudSyncRepository.kt`、`firestore.rules` 等已接好的設定。
 - **善用 CI**：`.github/workflows/ci.yml` 會在 PR 開出時自動跑 `./gradlew assembleDebug` 與 `./gradlew testDebugUnitTest`，幫你擋掉編譯失敗與核心邏輯回歸。
 - **主動提點更專業的做法**：只要發現使用者正在用比較笨、重複手動、可自動化、或過度設計的方法，**務必直接提出並簡短說明更標準、省力的工程做法**。
