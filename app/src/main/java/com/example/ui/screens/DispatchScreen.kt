@@ -43,7 +43,9 @@ import com.example.ui.FocusFlightUiState
 import com.example.ui.FocusFlightViewModel
 import com.example.ui.components.*
 import com.example.ui.theme.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -330,8 +332,23 @@ fun DispatchScreen(
             IosInsetDivider(0.dp)
             Spacer(Modifier.height(14.dp))
 
-            // Continuous Focus Duration Slider + 9 Quick Preset Stops
-            val winRange = AviationEngine.durationWindowRange(d.durationTargetMin)
+            // Golden Focus non-linear duration slider + 7 streamlined presets + 120fps drag debounce
+            var localDurationMin by remember { mutableIntStateOf(d.durationTargetMin) }
+            var pendingCommitJob by remember { mutableStateOf<Job?>(null) }
+            val durationScope = rememberCoroutineScope()
+            LaunchedEffect(d.durationTargetMin) {
+                if (pendingCommitJob?.isActive != true) {
+                    localDurationMin = d.durationTargetMin
+                }
+            }
+            val commitDuration: (Int) -> Unit = { targetMin ->
+                pendingCommitJob?.cancel()
+                pendingCommitJob = null
+                localDurationMin = targetMin
+                vm.setDurationTarget(targetMin)
+            }
+
+            val winRange = AviationEngine.durationWindowRange(localDurationMin)
             val minM = winRange.first
             val maxM = winRange.last
             Row(
@@ -341,7 +358,7 @@ fun DispatchScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
                     Text(
                         text = Strings.t(lang, "dispatch.duration.kicker"),
@@ -362,44 +379,70 @@ fun DispatchScreen(
                     )
                 }
                 IosBadgePill(
-                    text = AviationEngine.formatDurationCompact(d.durationTargetMin),
+                    text = AviationEngine.formatDurationCompact(localDurationMin),
                     color = palette.accent,
                     mono = true
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(DsSpacing.md))
             LiquidGlassFatSlider(
-                value = d.durationTargetMin.toFloat(),
-                valueRange = 15f..1200f,
-                stepSize = 5f,
-                onValueChange = { vm.setDurationTarget(it.roundToInt()) },
-                leadingLabel = null,
-                trailingLabel = AviationEngine.formatDurationCompact(d.durationTargetMin),
-                tickCount = 8,
+                value = localDurationMin.toFloat(),
+                valueRange = GoldenFocusCurve.MIN_MINUTES.toFloat()..GoldenFocusCurve.MAX_MINUTES.toFloat(),
+                stepSize = 0f,
+                fractionToValue = { GoldenFocusCurve.fractionToMinutes(it).toFloat() },
+                valueToFraction = { GoldenFocusCurve.minutesToFraction(it.roundToInt()) },
+                onValueChange = { rawMin ->
+                    val snapped = rawMin.roundToInt()
+                    localDurationMin = snapped
+                    pendingCommitJob?.cancel()
+                    pendingCommitJob = durationScope.launch {
+                        delay(140L)
+                        vm.setDurationTarget(snapped)
+                    }
+                },
+                onValueChangeFinished = {
+                    pendingCommitJob?.cancel()
+                    pendingCommitJob = null
+                    if (localDurationMin != d.durationTargetMin) {
+                        vm.setDurationTarget(localDurationMin)
+                    }
+                },
+                tickCount = 12,
                 modifier = Modifier.testTag("dispatch_duration_slider")
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(DsSpacing.xs))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DsSpacing.sm),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                GoldenFocusCurve.scaleHints.forEach { hint ->
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = palette.textMuted.copy(alpha = 0.72f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(DsSpacing.sm))
 
-            // 9 Web Quick-Jump Preset Stops (30m .. 20H)
-            val presets = listOf(
-                30 to "30m", 60 to "1H", 120 to "2H", 240 to "4H",
-                360 to "6H", 480 to "8H", 720 to "12H", 960 to "16H", 1200 to "20H"
-            )
+            // 7 Streamlined Quick-Jump Preset Stops (30m .. 20H)
             Row(
                 modifier = Modifier
                     .dsFullBleedHorizontal()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = DsSpacing.lg),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
-                presets.forEach { (mins, label) ->
-                    val active = d.durationTargetMin == mins
+                GoldenFocusCurve.presetStops.forEach { (mins, label) ->
+                    val active = localDurationMin == mins
                     LiquidTonalSurface(
                         selected = active,
-                        cornerRadius = 999.dp,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
-                        onClick = { vm.setDurationTarget(mins) }
+                        cornerRadius = DsRadius.pill,
+                        contentPadding = PaddingValues(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
+                        onClick = { commitDuration(mins) }
                     ) {
                         Text(
                             text = label,
@@ -437,7 +480,7 @@ fun DispatchScreen(
                                 cornerRadius = 999.dp,
                                 contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                                 onClick = {
-                                    vm.setDurationTarget(shorter.blockMin)
+                                    commitDuration(shorter.blockMin)
                                     vm.setDestination(
                                         airport = shorter.dest,
                                         switchOrigin = if (shorter.isSiblingOrigin) shorter.origin else null
@@ -463,7 +506,7 @@ fun DispatchScreen(
                                 cornerRadius = 999.dp,
                                 contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
                                 onClick = {
-                                    vm.setDurationTarget(longer.blockMin)
+                                    commitDuration(longer.blockMin)
                                     vm.setDestination(
                                         airport = longer.dest,
                                         switchOrigin = if (longer.isSiblingOrigin) longer.origin else null

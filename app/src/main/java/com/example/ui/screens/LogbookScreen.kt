@@ -840,8 +840,6 @@ fun TicketDetailSheet(
                     valueRange = 0f..100f,
                     stepSize = 1f,
                     onValueChange = { score = it.roundToInt() },
-                    leadingLabel = "0",
-                    trailingLabel = "$score / 100",
                     tickCount = 5
                 )
 
