@@ -266,21 +266,22 @@ class CharterPrivateRoutingTest {
     }
 
     @Test
-    fun `categorized aircraft directory scanning loads 52 part 1 and part 2 webps with zero pngs`() = runTest {
+    fun `categorized aircraft directory scanning loads all 55 webps with zero pngs`() = runTest {
         val baseDb = AviationRepository(context).loadDatabase()
 
-        // All 52 Part 1 (29) + Part 2 (23) categorized WebPs are present and zero PNGs remain
+        // All 55 Part 1 (29) + Part 2 (23) + Part 3 (3) categorized WebPs are present and zero PNGs remain
         val expectedBundledWebps = setOf(
-            // Commercial (33/36; remaining 3 b78x/a35k/b772 reserved for Issue #40)
+            // Commercial (36/36 complete)
             "commercial/a319.webp", "commercial/a320.webp", "commercial/a321.webp",
             "commercial/a321xlr.webp", "commercial/a332.webp", "commercial/a333.webp",
             "commercial/a338.webp", "commercial/a339.webp", "commercial/a346.webp",
-            "commercial/a359.webp", "commercial/a388.webp", "commercial/at46.webp",
-            "commercial/at76.webp", "commercial/b38m.webp", "commercial/b737.webp",
-            "commercial/b738.webp", "commercial/b744.webp", "commercial/b748.webp",
-            "commercial/b752.webp", "commercial/b763.webp", "commercial/b779.webp",
-            "commercial/b77f.webp", "commercial/b77w.webp", "commercial/b788.webp",
-            "commercial/b789.webp", "commercial/bcs3.webp", "commercial/c919.webp",
+            "commercial/a359.webp", "commercial/a35k.webp", "commercial/a388.webp",
+            "commercial/at46.webp", "commercial/at76.webp", "commercial/b38m.webp",
+            "commercial/b737.webp", "commercial/b738.webp", "commercial/b744.webp",
+            "commercial/b748.webp", "commercial/b752.webp", "commercial/b763.webp",
+            "commercial/b772.webp", "commercial/b779.webp", "commercial/b77f.webp",
+            "commercial/b77w.webp", "commercial/b788.webp", "commercial/b789.webp",
+            "commercial/b78x.webp", "commercial/bcs3.webp", "commercial/c919.webp",
             "commercial/crj9.webp", "commercial/dh8d.webp", "commercial/dhc6.webp",
             "commercial/e175.webp", "commercial/e190.webp", "commercial/e195.webp",
             // Private (9/9 complete)
@@ -294,7 +295,7 @@ class CharterPrivateRoutingTest {
             "military/transport/a400.webp", "military/transport/c130.webp",
             "military/transport/c17.webp", "military/transport/c5m.webp"
         )
-        assertEquals(52, expectedBundledWebps.size)
+        assertEquals(55, expectedBundledWebps.size)
         assertEquals(expectedBundledWebps, baseDb.availableAircraftAssets)
         assertTrue(
             "Expected zero legacy root PNGs in assets/aircraft/",
