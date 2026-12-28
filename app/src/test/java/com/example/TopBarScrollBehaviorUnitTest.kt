@@ -61,4 +61,14 @@ class TopBarScrollBehaviorUnitTest {
         assertEquals(0f, scroll, 0.001f)
         assertEquals(0f, computePinnedTopBarOffsetPx(scroll, height), 0.001f)
     }
+
+    @Test
+    fun shouldTrackScrollWheneverSplashDismissedAndHeightMeasured() {
+        assertTrue(shouldTrackTopBarScroll(showLaunchSplash = false, topBarHeightPx = 120f, consumedDeltaY = -24f, availableDeltaY = 0f))
+        assertTrue(shouldTrackTopBarScroll(showLaunchSplash = false, topBarHeightPx = 120f, consumedDeltaY = 0f, availableDeltaY = 12f))
+        assertFalse(shouldTrackTopBarScroll(showLaunchSplash = true, topBarHeightPx = 120f, consumedDeltaY = -24f, availableDeltaY = 0f))
+        assertFalse(shouldTrackTopBarScroll(showLaunchSplash = false, topBarHeightPx = 0f, consumedDeltaY = -24f, availableDeltaY = 0f))
+        assertFalse(shouldTrackTopBarScroll(showLaunchSplash = false, topBarHeightPx = 120f, consumedDeltaY = 0f, availableDeltaY = 0f))
+        assertFalse(shouldTrackTopBarScroll(showLaunchSplash = false, topBarHeightPx = 120f, consumedDeltaY = 0f, availableDeltaY = -12f))
+    }
 }

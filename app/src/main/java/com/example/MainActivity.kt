@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -287,7 +288,6 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                             ui.activeTab.name
                         }
                         val latestScrollScopeKey by rememberUpdatedState(scrollScopeKey)
-                        val latestIsFlying by rememberUpdatedState(ui.isFlying)
                         val latestShowLaunchSplash by rememberUpdatedState(showLaunchSplash)
                         val topBarHeightDp = remember(topBarHeightPx, statusBarTopDp, density) {
                             if (topBarHeightPx > 0f) with(density) { topBarHeightPx.toDp() }
@@ -320,7 +320,14 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                     available: Offset,
                                     source: NestedScrollSource
                                 ): Offset {
-                                    if (!latestShowLaunchSplash && !latestIsFlying && topBarHeightPx > 0f && (consumed.y != 0f || available.y > 0f)) {
+                                    if (
+                                        shouldTrackTopBarScroll(
+                                            showLaunchSplash = latestShowLaunchSplash,
+                                            topBarHeightPx = topBarHeightPx,
+                                            consumedDeltaY = consumed.y,
+                                            availableDeltaY = available.y
+                                        )
+                                    ) {
                                         val key = latestScrollScopeKey
                                         val cur = tabScrollOffsets[key] ?: 0f
                                         val next = computeNextContentScrollPx(
@@ -800,6 +807,8 @@ private fun FocusTopBar(
             }
             Row(
                 modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(start = DsSpacing.sm)
                     .graphicsLayer { alpha = chromeAlphaProvider() }
                     .clip(CircleShape)
                     .background(palette.dockGlass)
@@ -818,20 +827,34 @@ private fun FocusTopBar(
                 Text(
                     text = pillLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (pillTime != null) {
-                    Text("·", color = palette.textMuted)
+                    Text(
+                        text = "·",
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Text(
                         text = pillTime,
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.textPrimary
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         } else {
             Row(
-                modifier = Modifier.graphicsLayer { alpha = chromeAlphaProvider() },
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(start = DsSpacing.sm)
+                    .graphicsLayer { alpha = chromeAlphaProvider() },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1003,6 +1026,13 @@ internal fun IosLiquidFloatingTabBar(
 
 private fun formatUtcNow(): String =
     DateTimeFormatter.ofPattern("HH:mm'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
+
+internal fun shouldTrackTopBarScroll(
+    showLaunchSplash: Boolean,
+    topBarHeightPx: Float,
+    consumedDeltaY: Float,
+    availableDeltaY: Float
+): Boolean = !showLaunchSplash && topBarHeightPx > 0f && (consumedDeltaY != 0f || availableDeltaY > 0f)
 
 internal fun computeNextContentScrollPx(
     currentScrollPx: Float,
