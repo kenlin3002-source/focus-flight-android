@@ -645,18 +645,18 @@ object GoldenFocusCurve {
     }
 }
 
-private const val STARDUST_COUNT = 42
+private const val STARDUST_COUNT = 48
 
 private class StardustMote(
     var x: Float,
+    val minX: Float,
     var y: Float,
     var vx: Float,
     var vy: Float,
     val turnSeed: Float,
     val radiusDp: Float,
     val twinkleSpeed: Float,
-    val twinklePhase: Float,
-    val threshold: Float
+    val twinklePhase: Float
 )
 
 private fun createStardustMotes(): Array<StardustMote> {
@@ -664,17 +664,20 @@ private fun createStardustMotes(): Array<StardustMote> {
     val twoPi = (PI * 2.0).toFloat()
     return Array(STARDUST_COUNT) { i ->
         val angle = rng.nextFloat() * twoPi
-        val speedDpPerSec = 4f + rng.nextFloat() * 10f
+        val speedDpPerSec = 3f + rng.nextFloat() * 7f
+        // Left-sparse -> right-dense distribution in fixed full-track world space (never stretched by fillW)
+        val rawMinX = (i.toFloat() / STARDUST_COUNT).pow(1.35f) * 0.86f
+        val startX = rawMinX + rng.nextFloat() * (0.98f - rawMinX)
         StardustMote(
-            x = rng.nextFloat(),
+            x = startX,
+            minX = max(0.03f, rawMinX * 0.85f),
             y = 0.16f + rng.nextFloat() * 0.68f,
             vx = cos(angle) * speedDpPerSec,
             vy = sin(angle) * speedDpPerSec,
             turnSeed = rng.nextFloat() * 100f,
-            radiusDp = 0.65f + rng.nextFloat() * 0.65f,
-            twinkleSpeed = 1.4f + rng.nextFloat() * 2.4f,
-            twinklePhase = rng.nextFloat() * twoPi,
-            threshold = (i.toFloat() / STARDUST_COUNT) * 0.90f
+            radiusDp = 0.65f + rng.nextFloat() * 0.60f,
+            twinkleSpeed = 1.4f + rng.nextFloat() * 2.2f,
+            twinklePhase = rng.nextFloat() * twoPi
         )
     }
 }
@@ -806,26 +809,23 @@ fun LiquidGlassFatSlider(
 
                 if (trackWidthPx > trackHeightPx) {
                     val frac = fractionAnim.value
-                    val energy = frac.pow(1.25f)
-                    val speedScale = 0.45f + energy * 1.15f
+                    val energy = frac.pow(1.15f)
+                    val speedScale = 0.45f + energy * 0.75f
                     val innerHDpVal = innerHDp.value
-                    val innerWDpVal = with(density) { (trackWidthPx - padPx * 2f).toDp().value }
-                    val fillWDpVal = innerHDpVal + (innerWDpVal - innerHDpVal).coerceAtLeast(0f) * frac
-                    val usableWDp = max(innerHDpVal, fillWDpVal - 10f)
+                    val fullInnerWDp = with(density) { (trackWidthPx - padPx * 2f).toDp().value }.coerceAtLeast(1f)
 
                     for (m in motes) {
-                        if (frac < m.threshold) continue
-                        val curlX = sin(tSec * 0.9f + m.turnSeed) * 6f
-                        val curlY = cos(tSec * 1.1f + m.turnSeed * 1.3f) * 6f
-                        m.x += ((m.vx + curlX) * speedScale * dt) / usableWDp
+                        val curlX = sin(tSec * 0.9f + m.turnSeed) * 5f
+                        val curlY = cos(tSec * 1.1f + m.turnSeed * 1.3f) * 5f
+                        m.x += ((m.vx + curlX) * speedScale * dt) / fullInnerWDp
                         m.y += ((m.vy + curlY) * speedScale * dt) / innerHDpVal
 
-                        if (m.x < 0.03f) {
-                            m.x = 0.03f
+                        if (m.x < m.minX) {
+                            m.x = m.minX
                             m.vx = abs(m.vx)
                         }
-                        if (m.x > 0.96f) {
-                            m.x = 0.96f
+                        if (m.x > 0.98f) {
+                            m.x = 0.98f
                             m.vx = -abs(m.vx)
                         }
                         if (m.y < 0.14f) {
@@ -998,21 +998,21 @@ fun LiquidGlassFatSlider(
                     size = Size(fillW, innerH * 0.48f)
                 )
 
-                // 4. Ultra-fine organic 360° scattering stardust motes (NO directional stream)
-                val energy = currentFrac.pow(1.25f)
-                val usableW = max(innerH, fillW - 10.dp.toPx())
-                val baseAlpha = if (palette.isDark) 0.35f + energy * 0.55f else 0.42f + energy * 0.50f
+                // 4. Ultra-fine organic 360° stardust in fixed full-track world space (linearly revealed by fillW — zero stretching)
+                val revealEdgeX = pad + fillW - 6.dp.toPx()
+                val revealFadeSpanPx = 14.dp.toPx()
                 for (m in motes) {
-                    if (currentFrac < m.threshold) continue
-                    val px = pad + m.x * usableW
+                    val px = pad + m.x * innerW
+                    if (px > revealEdgeX) continue
                     val py = pad + m.y * innerH
                     val twinkle = if (reducedMotion) {
-                        0.68f
+                        0.70f
                     } else {
-                        0.35f + 0.65f * (0.5f + 0.5f * sin(tSec * m.twinkleSpeed + m.twinklePhase))
+                        0.40f + 0.60f * (0.5f + 0.5f * sin(tSec * m.twinkleSpeed + m.twinklePhase))
                     }
-                    val presence = ((currentFrac - m.threshold) / 0.18f).coerceIn(0f, 1f)
-                    val alpha = (twinkle * presence * baseAlpha).coerceIn(0f, 1f)
+                    val edgeReveal = ((revealEdgeX - px) / revealFadeSpanPx).coerceIn(0f, 1f)
+                    val spatialIntensity = if (palette.isDark) 0.40f + m.x * 0.45f else 0.46f + m.x * 0.42f
+                    val alpha = (twinkle * edgeReveal * spatialIntensity).coerceIn(0f, 1f)
                     drawCircle(
                         color = Color.White.copy(alpha = alpha),
                         radius = m.radiusDp.dp.toPx(),
