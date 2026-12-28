@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -143,9 +144,14 @@ fun ExploreSettingsSubView(
         AnalyticsEngine.computePilotRank(ui.logbook.sumOf { it.blockDurationMin } / 60.0)
     }
 
+    BackHandler(enabled = isActiveTab && openPopover != OnboardingPopoverKind.NONE) {
+        openPopover = OnboardingPopoverKind.NONE
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .imePadding()
             .onGloballyPositioned { coords ->
                 rootSize = coords.size
                 rootOriginY = coords.positionInRoot().y
@@ -308,35 +314,31 @@ fun ExploreSettingsSubView(
                 }
                 IosBadgePill(text = "LV.${pilotRank.level}", color = palette.accent, mono = true)
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(DsSpacing.md))
 
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedContainerColor = palette.tonalFill,
-                unfocusedContainerColor = palette.tonalFill,
-                focusedTextColor = palette.textPrimary,
-                unfocusedTextColor = palette.textPrimary
+            Text(
+                text = Strings.t(lang, "settings.displayName"),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary
             )
-
-            OutlinedTextField(
+            Spacer(Modifier.height(DsSpacing.xs))
+            DsTextField(
                 value = displayName,
                 onValueChange = { displayName = it.take(40) },
-                label = { Text(Strings.t(lang, "settings.displayName")) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
+                placeholder = Strings.t(lang, "settings.displayName")
             )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            Spacer(Modifier.height(DsSpacing.md))
+            Text(
+                text = Strings.t(lang, "settings.paxName"),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary
+            )
+            Spacer(Modifier.height(DsSpacing.xs))
+            DsTextField(
                 value = passengerName,
                 onValueChange = { passengerName = it.uppercase().take(28) },
-                label = { Text(Strings.t(lang, "settings.paxName")) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "PILOT/31F",
+                mono = true
             )
             Spacer(Modifier.height(DsSpacing.md))
             // Country / Region chips — aligned 1:1 with Onboarding Step 2 (Top 8 official names + More ▾ popover)
@@ -448,7 +450,10 @@ fun ExploreSettingsSubView(
             Text(Strings.t(lang, "settings.defaultSeat"), style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
             Spacer(Modifier.height(DsSpacing.sm))
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
                 DsSeats.canonicalOrder.forEach { seat ->

@@ -165,19 +165,18 @@ fun DispatchScreen(
                         .testTag("dispatch_origin_picker")
                 )
 
-                IconButton(
-                    onClick = { if (!isOriginLocked) vm.swapOriginAndDest() },
-                    enabled = !isOriginLocked,
-                    modifier = Modifier.testTag("dispatch_swap_button")
-                ) {
-                    LiquidIconCircle(
-                        icon = if (isOriginLocked) Icons.Rounded.Lock else Icons.Rounded.SwapHoriz,
-                        size = 36.dp,
-                        iconSize = 17.dp,
-                        tint = if (isOriginLocked) palette.accent else palette.textPrimary,
-                        contentDescription = "Swap airports"
-                    )
-                }
+                LiquidIconCircle(
+                    icon = if (isOriginLocked) Icons.Rounded.Lock else Icons.Rounded.SwapHoriz,
+                    size = 36.dp,
+                    iconSize = 17.dp,
+                    tint = if (isOriginLocked) palette.accent else palette.textPrimary,
+                    contentDescription = "Swap airports",
+                    modifier = Modifier
+                        .iosPressClickable(enabled = !isOriginLocked) {
+                            if (!isOriginLocked) vm.swapOriginAndDest()
+                        }
+                        .testTag("dispatch_swap_button")
+                )
 
                 AirportPickerTile(
                     label = Strings.t(lang, "dispatch.to.label"),
@@ -388,7 +387,10 @@ fun DispatchScreen(
                 360 to "6H", 480 to "8H", 720 to "12H", 960 to "16H", 1200 to "20H"
             )
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 presets.forEach { (mins, label) ->
@@ -424,7 +426,10 @@ fun DispatchScreen(
                         color = palette.textSecondary
                     )
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         directWindowInfo.nearestShorterDirect?.let { shorter ->
@@ -495,8 +500,9 @@ fun DispatchScreen(
                 }
             } else {
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg, vertical = 2.dp)
                 ) {
                     items(d.featuredDests, key = { "${it.origin.iata}-${it.dest.iata}-${it.viaIata}-${it.missionType}" }) { feat ->
                         val isSelected = if (feat.isMilitaryMission) {
@@ -575,47 +581,31 @@ fun DispatchScreen(
                             )
                         }
                     }
-                    DropdownMenu(
+                    DsFloatingMenu(
                         expanded = showModeMenu,
-                        onDismissRequest = { showModeMenu = false },
-                        containerColor = palette.sheetBg
+                        onDismissRequest = { showModeMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.commercial"),
-                                    color = if (!isPrivate && !isAirForce) palette.accent else palette.textPrimary,
-                                    fontWeight = if (!isPrivate && !isAirForce) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.commercial"),
+                            selected = !isPrivate && !isAirForce,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.COMMERCIAL)
                             },
                             modifier = Modifier.testTag("dispatch_mode_option_commercial")
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.private"),
-                                    color = if (isPrivate) palette.accent else palette.textPrimary,
-                                    fontWeight = if (isPrivate) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.private"),
+                            selected = isPrivate,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.CHARTER_PRIVATE)
                             },
                             modifier = Modifier.testTag("dispatch_mode_option_private")
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.airForce"),
-                                    color = if (isAirForce) palette.accent else palette.textPrimary,
-                                    fontWeight = if (isAirForce) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.airForce"),
+                            selected = isAirForce,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.AIR_FORCE)
@@ -882,7 +872,11 @@ fun DispatchScreen(
             } else {
                 // Multi-itinerary selector (Direct + 1-stop + 2-stop with layover & alliance info)
                 if (d.itineraries.size > 1 || selectedItin.stops > 0) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(d.itineraries.indices.toList()) { idx ->
                             val itn = d.itineraries[idx]
                             val active = idx == d.selectedItineraryIndex
@@ -940,7 +934,11 @@ fun DispatchScreen(
                 }
 
                 // Full operating carriers list with real logos & alliance tag
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                     items(selectedLeg.carriers) { code ->
                         val al = db.airlineByIata[code]
                         val isSel = code == d.selectedCarrierCode
@@ -1005,7 +1003,11 @@ fun DispatchScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(d.schedules.indices.toList()) { idx ->
                             val slot = d.schedules[idx]
                             val isSel = idx == d.selectedScheduleIndex
@@ -1051,7 +1053,10 @@ fun DispatchScreen(
                 )
                 Spacer(Modifier.height(DsSpacing.sm))
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                     horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
                     DsSeats.canonicalOrder.forEach { seat ->
@@ -1130,7 +1135,11 @@ fun DispatchScreen(
                         color = palette.textSecondary
                     )
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(fleetList, key = { it.code }) { ac ->
                             val isSel = ac.code == selectedAircraft.code
                             val routeOrig = d.origin ?: selectedLeg.origin
@@ -1210,7 +1219,11 @@ fun DispatchScreen(
                         Text(Strings.t(lang, "dispatch.tag.manage"), color = palette.accent, fontSize = 12.sp)
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                     items(ui.account.tags, key = { it.id }) { tag ->
                         val isSel = tag.id == d.selectedTagId
                         LiquidTonalSurface(
@@ -1689,9 +1702,9 @@ private fun AirportPickerTile(
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
         selected = false,
-        cornerRadius = 20.dp,
+        cornerRadius = DsRadius.md,
         onClick = if (locked) null else onClick,
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(DsSpacing.md),
         modifier = modifier
     ) {
         Column {
@@ -1726,8 +1739,8 @@ private fun FeaturedDestCard(
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
         selected = selected,
-        cornerRadius = 18.dp,
-        contentPadding = PaddingValues(12.dp),
+        cornerRadius = DsRadius.md,
+        contentPadding = PaddingValues(DsSpacing.md),
         onClick = onClick,
         modifier = Modifier.width(138.dp)
     ) {

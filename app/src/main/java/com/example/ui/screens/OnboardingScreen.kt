@@ -1011,7 +1011,7 @@ internal fun NarrowIosFloatingPopover(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(17.dp)
+    val shape = RoundedCornerShape(DsRadius.md)
 
     val enCountries = remember(catalog, query, kind, lang) {
         if (kind == OnboardingPopoverKind.COUNTRY && lang == AppLang.EN) {
@@ -1082,9 +1082,9 @@ internal fun NarrowIosFloatingPopover(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(DsRadius.sm))
                 .background(if (palette.isDark) Color.Black.copy(alpha = 0.34f) else palette.tonalFill)
-                .border(0.8.dp, searchBorder, RoundedCornerShape(9.dp))
+                .border(0.8.dp, searchBorder, RoundedCornerShape(DsRadius.sm))
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -1237,10 +1237,10 @@ private fun PopoverCountryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DsRadius.sm))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .padding(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1279,10 +1279,10 @@ private fun PopoverAirportRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DsRadius.sm))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .padding(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
