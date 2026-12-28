@@ -381,14 +381,20 @@ fun SubViewHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(bottom = DsSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
     ) {
-        TextButton(
-            onClick = onBack,
+        // Custom flush-left back control aligned exactly to the 16dp screen gutter (no TextButton horizontal inset)
+        Row(
             modifier = Modifier
-                .heightIn(min = 44.dp)
-                .testTag("explore_subview_back_btn")
+                .heightIn(min = DsSpacing.minTouchTarget)
+                .clip(CircleShape)
+                .iosPressClickable(onClick = onBack)
+                .padding(end = DsSpacing.sm)
+                .testTag("explore_subview_back_btn"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.xs)
         ) {
             Icon(
                 Icons.AutoMirrored.Rounded.ArrowBackIos,
@@ -396,15 +402,19 @@ fun SubViewHeader(
                 tint = palette.accent,
                 modifier = Modifier.size(16.dp)
             )
-            Text(backLabel, color = palette.accent, fontSize = 14.sp)
+            Text(
+                text = backLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.accent
+            )
         }
-        Spacer(Modifier.width(4.dp))
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
             color = palette.textPrimary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }
