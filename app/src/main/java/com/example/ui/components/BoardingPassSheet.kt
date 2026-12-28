@@ -54,7 +54,8 @@ internal data class BoardingPassHeaderFields(
     val headerSubtitle: String,
     val centerFlightLabel: String,
     val seatValue: String,
-    val isClosedLoop: Boolean
+    val isClosedLoop: Boolean,
+    val boardingValue: String
 )
 
 /**
@@ -68,7 +69,8 @@ internal fun buildBoardingPassHeaderFields(plan: FlightPlan, lang: AppLang): Boa
             headerSubtitle = Strings.t(lang, "bp.privateSub"),
             centerFlightLabel = plan.tailRegistration,
             seatValue = plan.seat,
-            isClosedLoop = false
+            isClosedLoop = false,
+            boardingValue = "NOW"
         )
         OperationMode.AIR_FORCE -> {
             val subKey = when {
@@ -87,7 +89,8 @@ internal fun buildBoardingPassHeaderFields(plan: FlightPlan, lang: AppLang): Boa
                 headerSubtitle = Strings.t(lang, subKey),
                 centerFlightLabel = plan.flightNumber,
                 seatValue = seatVal,
-                isClosedLoop = plan.corridor.isClosedLoop
+                isClosedLoop = plan.corridor.isClosedLoop,
+                boardingValue = "NOW"
             )
         }
         OperationMode.COMMERCIAL -> BoardingPassHeaderFields(
@@ -95,7 +98,8 @@ internal fun buildBoardingPassHeaderFields(plan: FlightPlan, lang: AppLang): Boa
             headerSubtitle = plan.airline.alliance.ifBlank { plan.cabin },
             centerFlightLabel = plan.flightNumber,
             seatValue = plan.seat,
-            isClosedLoop = false
+            isClosedLoop = false,
+            boardingValue = plan.boardingLocal.ifBlank { plan.depLocal }
         )
     }
 
@@ -490,7 +494,7 @@ fun BoardingPassSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         BpField("TERM / GATE", "${plan.terminal} · ${plan.gate}")
-                        BpField("BOARD", plan.boardingLocal.ifBlank { plan.depLocal }, highlight = palette.accent)
+                        BpField("BOARD", bpFields.boardingValue, highlight = palette.accent)
                         BpField("ZONE / SEQ", "${plan.zone} · ${plan.seq}")
                         BpField("SEAT", bpFields.seatValue, highlight = palette.accent, alignEnd = true)
                     }

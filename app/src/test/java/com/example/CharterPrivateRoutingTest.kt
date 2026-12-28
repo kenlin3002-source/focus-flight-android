@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.*
 import com.example.timer.FlightTimerEngine
 import com.example.i18n.AppLang
+import com.example.ui.components.buildBoardingPassHeaderFields
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -365,5 +367,76 @@ class CharterPrivateRoutingTest {
             val relPath = path.removePrefix("file:///android_asset/aircraft/")
             assertTrue("Resolved asset $relPath missing from availableAircraftAssets for ${ac.code}", relPath in baseDb.availableAircraftAssets)
         }
+    }
+
+    @Test
+    fun `private charter computes real local departure ETA tech stop chain and BOARD NOW`() = runTest {
+        val db = AviationRepository(context).loadDatabase()
+        val tpe = db.airportByIata["TPE"]!! // UTC+8
+        val lax = db.airportByIata["LAX"]!! // UTC-8
+        val lhr = db.airportByIata["LHR"]!! // UTC+0
+        val g650 = db.aircraftByCode["G650"]!!
+        val cl35 = db.aircraftByCode["CL35"]!!
+
+        // 2026-12-28T07:43:00Z -> 15:43 in TPE (UTC+8), 07:43 in LHR (UTC+0), 23:43 prev day in LAX (UTC-8)
+        val fixedNow = Instant.parse("2026-12-28T07:43:00Z")
+        assertEquals("15:43", AviationEngine.currentLocalHhMm(tpe.tzOffset, fixedNow))
+        assertEquals("07:43", AviationEngine.currentLocalHhMm(lhr.tzOffset, fixedNow))
+        assertEquals("23:43", AviationEngine.currentLocalHhMm(lax.tzOffset, fixedNow))
+        assertEquals("07:43", AviationEngine.currentLocalHhMm(Double.NaN, fixedNow))
+
+        // Direct charter from TPE -> LAX uses 15:43 local departure + real ETA & dayOffset
+        val directItin = AviationEngine.planPrivateCharterItinerary(db, tpe, lax, g650, nowInstant = fixedNow)!!
+        val directSched = directItin.legs.single().selectedSchedule!!
+        assertEquals("15:43", directSched.dep)
+        val (expectedArr, expectedDayOff) = AviationEngine.computeArrivalLocal(
+            "15:43", directItin.totalBlockMin, tpe.tzOffset, lax.tzOffset
+        )
+        assertEquals(expectedArr, directSched.arr)
+        assertEquals(expectedDayOff, directSched.dayOffset)
+
+        // Direct buildPrivateScheduleSlot without depHhMm also uses real local time
+        val directSlot = AviationEngine.buildPrivateScheduleSlot(tpe, lax, g650, 720, "N650GS", nowInstant = fixedNow)
+        assertEquals("15:43", directSlot.dep)
+        val (slotArr, slotDayOff) = AviationEngine.computeArrivalLocal("15:43", 720, tpe.tzOffset, lax.tzOffset)
+        assertEquals(slotArr, directSlot.arr)
+        assertEquals(slotDayOff, directSlot.dayOffset)
+
+        // Multi-leg tech stop (CL35 LAX -> LHR): leg 1 departs real LAX local time (23:43),
+        // subsequent legs chain strictly from previous leg arrival + layover ground turnaround
+        val techItin = AviationEngine.planPrivateCharterItinerary(db, lax, lhr, cl35, nowInstant = fixedNow)!!
+        assertTrue(techItin.isTechStop)
+        assertEquals("23:43", techItin.legs.first().selectedSchedule!!.dep)
+        for (i in 0 until techItin.legs.lastIndex) {
+            val prevArr = techItin.legs[i].selectedSchedule!!.arr
+            val expectedNextDep = AviationEngine.shiftHhMm(prevArr, techItin.layovers[i])
+            assertEquals(expectedNextDep, techItin.legs[i + 1].selectedSchedule!!.dep)
+        }
+
+        // Boarding pass BOARD field displays NOW for private charter
+        val corr = AviationEngine.planCorridors(db, tpe, lax, cruiseKmh = g650.cruiseKmh, operationMode = OperationMode.CHARTER_PRIVATE)
+            .first { it.id == directItin.legs.single().selectedCorridorId }
+        val pvtPlan = AviationEngine.buildFlightPlan(
+            origin = tpe,
+            dest = lax,
+            airline = AviationEngine.PRIVATE_CHARTER_AIRLINE,
+            aircraft = g650,
+            schedule = directSched,
+            seat = AviationEngine.PRIVATE_CHARTER_SEAT,
+            corridor = corr,
+            baseBlockMin = directItin.legs.single().blockMin,
+            focusTag = PilotAccount.DefaultTags.first(),
+            focusGoal = "Focus sprint",
+            operationMode = OperationMode.CHARTER_PRIVATE
+        )
+        assertEquals("NOW", buildBoardingPassHeaderFields(pvtPlan, AppLang.ZH_HANT).boardingValue)
+        assertEquals("NOW", buildBoardingPassHeaderFields(pvtPlan, AppLang.EN).boardingValue)
+
+        // Commercial flight preserves scheduled boardingLocal
+        val commPlan = pvtPlan.copy(
+            operationMode = OperationMode.COMMERCIAL,
+            boardingLocal = "15:08"
+        )
+        assertEquals("15:08", buildBoardingPassHeaderFields(commPlan, AppLang.ZH_HANT).boardingValue)
     }
 }

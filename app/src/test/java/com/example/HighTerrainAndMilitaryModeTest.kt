@@ -7,6 +7,7 @@ import com.example.i18n.AppLang
 import com.example.timer.FlightTimerEngine
 import com.example.ui.components.buildBoardingPassHeaderFields
 import com.example.ui.components.buildItineraryStripText
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -334,6 +335,7 @@ class HighTerrainAndMilitaryModeTest {
         assertEquals("VIPER 01", f16Fields.headerTitle)
         assertEquals("VIPER 01", f16Fields.centerFlightLabel)
         assertEquals("PILOT", f16Fields.seatValue)
+        assertEquals("NOW", f16Fields.boardingValue)
         assertFalse(f16Fields.isClosedLoop)
 
         // 2. Strategic airlifter AAR -> REACH 42 / AAR
@@ -377,5 +379,42 @@ class HighTerrainAndMilitaryModeTest {
         assertTrue(rec.blockDurationMin in 1..3000)
         assertTrue(rec.distanceKm in 0..45000)
         assertTrue(rec.status in setOf("arrived", "diverted"))
+    }
+
+    @Test
+    fun `military sorties and closed-loop missions use real local departure ETA and BOARD NOW`() = runTest {
+        val db = AviationRepository(context).loadDatabase()
+        val tsa = db.airportByIata["TSA"]!! // UTC+8
+        val dxb = db.airportByIata["DXB"]!! // UTC+4
+        val f16v = db.aircraftByCode["F16V"]!!
+        val fixedNow = Instant.parse("2026-12-28T07:43:00Z") // 15:43 TSA local
+
+        // 1. Direct/AAR military sortie departs at real local time 15:43
+        val aarItin = AviationEngine.planMilitaryItinerary(db, tsa, dxb, f16v, preferAar = true, nowInstant = fixedNow)!!
+        val aarSched = aarItin.legs.single().selectedSchedule!!
+        assertEquals("15:43", aarSched.dep)
+        val (aarArr, aarDayOff) = AviationEngine.computeArrivalLocal("15:43", aarItin.totalBlockMin, tsa.tzOffset, dxb.tzOffset)
+        assertEquals(aarArr, aarSched.arr)
+        assertEquals(aarDayOff, aarSched.dayOffset)
+
+        // 2. Tech-stop military sortie chains leg departure from previous arrival + turnaround
+        val techItin = AviationEngine.planMilitaryItinerary(db, tsa, dxb, f16v, preferAar = false, nowInstant = fixedNow)!!
+        assertTrue(techItin.isTechStop)
+        assertEquals("15:43", techItin.legs.first().selectedSchedule!!.dep)
+        for (i in 0 until techItin.legs.lastIndex) {
+            val prevArr = techItin.legs[i].selectedSchedule!!.arr
+            val expectedNextDep = AviationEngine.shiftHhMm(prevArr, techItin.layovers[i])
+            assertEquals(expectedNextDep, techItin.legs[i + 1].selectedSchedule!!.dep)
+        }
+
+        // 3. Closed-loop military mission departs at real local time 15:43
+        val missionItin = AviationEngine.planMilitaryMissionItinerary(
+            tsa, f16v, AviationEngine.MISSION_TYPE_CIRCUMNAV, 90, nowInstant = fixedNow
+        )
+        val missionSched = missionItin.legs.single().selectedSchedule!!
+        assertEquals("15:43", missionSched.dep)
+        val (mArr, mDayOff) = AviationEngine.computeArrivalLocal("15:43", missionItin.totalBlockMin, tsa.tzOffset, tsa.tzOffset)
+        assertEquals(mArr, missionSched.arr)
+        assertEquals(mDayOff, missionSched.dayOffset)
     }
 }
