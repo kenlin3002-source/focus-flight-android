@@ -556,9 +556,9 @@ private fun FocusFlightRoot(activity: ComponentActivity? = null) {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .widthIn(max = 640.dp)
+                                    .widthIn(max = DsSpacing.maxContentWidth)
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                                    .padding(horizontal = DsSpacing.screenGutter, vertical = DsSpacing.md)
                                     .then(
                                         if (showLaunchSplash) {
                                             Modifier.graphicsLayer {
@@ -739,8 +739,9 @@ private fun FocusTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .widthIn(max = DsSpacing.maxContentWidth)
             .statusBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = DsSpacing.screenGutter, vertical = DsSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

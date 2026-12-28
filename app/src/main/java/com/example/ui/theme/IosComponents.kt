@@ -20,12 +20,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,10 +112,10 @@ fun Modifier.iosPressClickable(
 @Composable
 fun IosGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
+    cornerRadius: Dp = DsRadius.lg,
     elevated: Boolean = false,
     accentBorder: Color? = null,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    contentPadding: PaddingValues = PaddingValues(DsSpacing.lg),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalLiquidPalette.current
@@ -189,9 +199,9 @@ fun LiquidTonalSurface(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     accentColor: Color? = null,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = DsRadius.md,
     onClick: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalLiquidPalette.current
@@ -227,7 +237,7 @@ fun IosGlassSheetSurface(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val shape = RoundedCornerShape(topStart = DsRadius.sheet, topEnd = DsRadius.sheet)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -857,19 +867,27 @@ fun IosPrimaryButton(
                     Brush.horizontalGradient(listOf(bg, bg))
                 }
             )
-            .border(0.75.dp, Color.White.copy(alpha = if (enabled) 0.28f else 0.06f), shape)
+            .border(
+                width = 0.75.dp,
+                color = if (palette.isDark) {
+                    Color.White.copy(alpha = if (enabled) 0.28f else 0.06f)
+                } else {
+                    palette.glassBorder
+                },
+                shape = shape
+            )
             .iosPressClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = DsSpacing.xl, vertical = DsSpacing.md),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
         ) {
             if (leading != null) leading()
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = if (enabled) resolvedFg else resolvedFg.copy(alpha = 0.6f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -895,21 +913,372 @@ fun IosSecondaryButton(
             .clip(CircleShape)
             .background(palette.tonalFill)
             .iosPressClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = DsSpacing.lg, vertical = DsSpacing.md),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
         ) {
             if (leading != null) leading()
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = if (enabled) fg else fg.copy(alpha = 0.45f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+// =============================================================================
+// Design System Constitution v1.0 — Canonical Shared Primitives (Phase A, #43)
+// =============================================================================
+
+/**
+ * Canonical borderless tonal text input field (height >= 52dp, DsRadius.md).
+ * Replaces ad-hoc OutlinedTextField configurations across Dispatch, Logbook, Settings, and Onboarding.
+ */
+@Composable
+fun DsTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    singleLine: Boolean = true,
+    mono: Boolean = false,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    val palette = LocalLiquidPalette.current
+    val shape = remember { RoundedCornerShape(DsRadius.md) }
+    val baseStyle = MaterialTheme.typography.bodyMedium
+    val textStyle = if (mono) baseStyle.copy(fontFamily = MonoFont) else baseStyle
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp),
+        enabled = enabled,
+        singleLine = singleLine,
+        textStyle = textStyle,
+        placeholder = placeholder?.let { hint ->
+            {
+                Text(
+                    text = hint,
+                    style = baseStyle,
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        shape = shape,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = palette.accent,
+            unfocusedBorderColor = Color.Transparent,
+            disabledBorderColor = Color.Transparent,
+            focusedContainerColor = palette.tonalFill,
+            unfocusedContainerColor = palette.tonalFill,
+            disabledContainerColor = palette.tonalFill.copy(alpha = 0.6f),
+            focusedTextColor = palette.textPrimary,
+            unfocusedTextColor = palette.textPrimary,
+            disabledTextColor = palette.textMuted,
+            cursorColor = palette.accent
+        )
+    )
+}
+
+/**
+ * Canonical ergonomic selectable pill chip (min height 36dp, DsRadius.pill, 12x8dp padding).
+ */
+@Composable
+fun DsChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color? = null,
+    mono: Boolean = false,
+    enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null
+) {
+    val palette = LocalLiquidPalette.current
+    val accent = accentColor ?: palette.accent
+    val contentColor = if (selected) accent else palette.textPrimary
+
+    LiquidTonalSurface(
+        modifier = modifier.heightIn(min = DsSpacing.minChipHeight),
+        selected = selected,
+        accentColor = accent,
+        cornerRadius = DsRadius.pill,
+        onClick = if (enabled) onClick else null,
+        contentPadding = PaddingValues(horizontal = DsSpacing.md, vertical = DsSpacing.sm)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.xs)
+        ) {
+            if (leading != null) leading()
+            Text(
+                text = label,
+                style = if (mono) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                    )
+                },
+                color = if (enabled) contentColor else palette.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Canonical frosted Liquid Glass ModalBottomSheet (DsRadius.sheet top corners, grabber, 16dp gutter).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DsBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    skipPartiallyExpanded: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(
+        start = DsSpacing.screenGutter,
+        end = DsSpacing.screenGutter,
+        bottom = DsSpacing.xl
+    ),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        modifier = modifier
+    ) {
+        IosGlassSheetSurface {
+            IosSheetGrabber()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content
+            )
+        }
+    }
+}
+
+/**
+ * Canonical Liquid Glass confirmation dialog (DsRadius.xl = 28dp, sheetBg + glassRimStart border, pill buttons).
+ * Replaces stock Material 3 AlertDialogs across Dispatch, Logbook, and Settings.
+ */
+@Composable
+fun DsConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    dismissText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    isDestructive: Boolean = false
+) {
+    val palette = LocalLiquidPalette.current
+    val shape = remember { RoundedCornerShape(DsRadius.xl) }
+    val rimBrush = remember(palette) {
+        Brush.verticalGradient(listOf(palette.glassRimStart, palette.glassRimMid, palette.glassRimEnd))
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = DsSpacing.xxl)
+                .widthIn(max = 420.dp)
+                .clip(shape)
+                .background(palette.sheetBg.copy(alpha = 0.98f))
+                .border(0.85.dp, rimBrush, shape)
+                .padding(DsSpacing.xl)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpacing.md)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(DsSpacing.xs))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
+                ) {
+                    IosSecondaryButton(
+                        text = dismissText,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IosPrimaryButton(
+                        text = confirmText,
+                        onClick = onConfirm,
+                        containerColor = if (isDestructive) palette.semanticRed else null,
+                        contentColor = if (isDestructive) Color.White else null,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Canonical theme selector card shared by Settings & Onboarding (DsRadius.md, min height 54dp, 24dp swatch orb).
+ * Automatically chooses high-contrast check tint against the orb luminance (fixes TitaniumLight white-on-silver).
+ */
+@Composable
+fun DsThemeOptionCard(
+    title: String,
+    themePalette: LiquidGlassPalette,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalLiquidPalette.current
+    val orbColor = themePalette.accent
+    val checkTint = if (orbColor.luminance() > 0.55f) Color(0xFF14161C) else Color.White
+
+    LiquidTonalSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp),
+        selected = selected,
+        accentColor = themePalette.accent,
+        cornerRadius = DsRadius.md,
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = DsSpacing.md, vertical = DsSpacing.sm)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.md)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                themePalette.swatchColors.getOrElse(0) { orbColor },
+                                themePalette.swatchColors.getOrElse(1) { orbColor },
+                                themePalette.swatchColors.getOrElse(2) { orbColor }
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (selected) themePalette.accent else palette.glassBorder,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(orbColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = checkTint,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) palette.textPrimary else palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/**
+ * Canonical empty state glass card (monochrome icon medallion + titleMedium + bodySmall + optional CTA).
+ */
+@Composable
+fun DsEmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    val palette = LocalLiquidPalette.current
+    IosGlassCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(DsSpacing.xl)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
+        ) {
+            LiquidIconCircle(
+                icon = icon,
+                size = 48.dp,
+                iconSize = 22.dp,
+                tint = palette.accent,
+                backgroundColor = palette.accentSoft
+            )
+            Spacer(Modifier.height(DsSpacing.xs))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center
+            )
+            if (!actionLabel.isNullOrBlank() && onActionClick != null) {
+                Spacer(Modifier.height(DsSpacing.sm))
+                IosPrimaryButton(
+                    text = actionLabel,
+                    onClick = onActionClick
+                )
+            }
         }
     }
 }
