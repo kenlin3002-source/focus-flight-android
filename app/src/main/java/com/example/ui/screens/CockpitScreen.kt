@@ -105,11 +105,11 @@ fun CockpitScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp)
+                    .padding(DsSpacing.md)
                     .clip(CircleShape)
-                    .background(Color(0xC60B0E14))
+                    .background(palette.radarBadgeBg)
                     .border(0.65.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                    .padding(horizontal = DsSpacing.md, vertical = DsSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -747,7 +747,7 @@ private fun GaugeTile(label: String, value: String, sub: String, modifier: Modif
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textMuted,
                 maxLines = 1
             )
@@ -760,7 +760,7 @@ private fun GaugeTile(label: String, value: String, sub: String, modifier: Modif
             )
             Text(
                 text = sub,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                 color = palette.accent,
                 maxLines = 1
             )
@@ -1031,7 +1031,7 @@ private fun CertStat(label: String, value: String, modifier: Modifier = Modifier
         modifier = modifier
     ) {
         Column {
-            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = palette.textMuted)
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = palette.textMuted)
             Spacer(Modifier.height(2.dp))
             Text(value, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

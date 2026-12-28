@@ -684,7 +684,7 @@ fun FlightRecordRow(
                         text = Strings.t(lang, modeLabelKey),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = MonoFont,
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = modeTint,
@@ -895,24 +895,17 @@ fun TicketDetailSheet(
     }
 
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "td.delete"), color = palette.textPrimary) },
-            text = { Text(Strings.t(lang, "td.deleteConfirm"), color = palette.textSecondary) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) {
-                    Text(Strings.t(lang, "td.delete"), color = palette.semanticRed)
-                }
+        DsConfirmDialog(
+            title = Strings.t(lang, "td.delete"),
+            message = Strings.t(lang, "td.deleteConfirm"),
+            confirmText = Strings.t(lang, "td.delete"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            isDestructive = true,
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(Strings.t(lang, "common.cancel"), color = palette.accent)
-                }
-            }
+            onDismiss = { confirmDelete = false }
         )
     }
 }
@@ -921,13 +914,13 @@ fun TicketDetailSheet(
 private fun DetailMetaTile(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
-        cornerRadius = 14.dp,
-        contentPadding = PaddingValues(10.dp),
+        cornerRadius = DsRadius.sm,
+        contentPadding = PaddingValues(DsSpacing.md),
         modifier = modifier
     ) {
         Column {
-            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = palette.textMuted)
-            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = palette.textMuted)
+            Spacer(Modifier.height(DsSpacing.xs))
             Text(value, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
         }
     }

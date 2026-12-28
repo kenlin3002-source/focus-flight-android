@@ -534,7 +534,7 @@ private fun OnboardingStep1SignIn(
                 text = Strings.t(lang, "onboarding.step1.note"),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = MonoFont,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     letterSpacing = 0.06.em,
                     fontWeight = FontWeight.Normal
                 ),
@@ -649,11 +649,11 @@ private fun OnboardingStep2Passport(
 
                 // Passenger Name input
                 OnboardingFieldLabel(Strings.t(lang, "onboarding.step2.passenger"))
-                OnboardingMonoTextField(
+                DsTextField(
                     value = passengerName,
                     onValueChange = onPassengerNameChange,
                     placeholder = "PILOT/31F",
-                    onDone = { focusManager.clearFocus() },
+                    mono = true,
                     modifier = Modifier.testTag("onboarding_pax_input")
                 )
 
@@ -661,12 +661,12 @@ private fun OnboardingStep2Passport(
                 OnboardingFieldLabel(Strings.t(lang, "onboarding.step2.country"))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
                     featuredCountries.forEach { country ->
                         val isSelected = country.id == selectedCountry?.id
-                        OnboardingSelectableChip(
+                        DsChip(
                             label = country.displayName(lang),
                             selected = isSelected,
                             mono = false,
@@ -674,7 +674,7 @@ private fun OnboardingStep2Passport(
                             modifier = Modifier.testTag("onboarding_country_${country.iso.ifBlank { country.id }}")
                         )
                     }
-                    OnboardingSelectableChip(
+                    DsChip(
                         label = Strings.t(lang, "onboarding.step2.more"),
                         selected = openPopover == OnboardingPopoverKind.COUNTRY,
                         mono = false,
@@ -695,12 +695,12 @@ private fun OnboardingStep2Passport(
                 OnboardingFieldLabel(Strings.t(lang, "onboarding.step2.homeBase"))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
                     visibleAirports.forEach { apt ->
                         val isSelected = apt.iata.equals(selectedAirport?.iata, ignoreCase = true)
-                        OnboardingSelectableChip(
+                        DsChip(
                             label = apt.iata,
                             selected = isSelected,
                             mono = true,
@@ -709,7 +709,7 @@ private fun OnboardingStep2Passport(
                         )
                     }
                     if (selectedCountry?.hasMoreAirports == true) {
-                        OnboardingSelectableChip(
+                        DsChip(
                             label = Strings.t(lang, "onboarding.step2.more"),
                             selected = openPopover == OnboardingPopoverKind.AIRPORT,
                             mono = false,
@@ -726,15 +726,16 @@ private fun OnboardingStep2Passport(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(DsSpacing.xl))
             }
 
-            Spacer(Modifier.height(8.dp))
-            OnboardingPrimaryButton(
+            Spacer(Modifier.height(DsSpacing.sm))
+            IosPrimaryButton(
                 text = Strings.t(lang, "onboarding.step2.next"),
                 onClick = onContinue,
                 modifier = Modifier
-                    .padding(bottom = 10.dp)
+                    .fillMaxWidth()
+                    .padding(bottom = DsSpacing.md)
                     .testTag("onboarding_step2_next_btn")
             )
         }
@@ -879,7 +880,7 @@ private fun LiveMiniPassportCard(
                 text = "SEAT 31F",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = MonoFont,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     letterSpacing = 0.10.em
                 ),
                 color = palette.textMuted
@@ -888,7 +889,7 @@ private fun LiveMiniPassportCard(
                 text = if (isSignedIn) "CLOUD" else "LOCAL",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = MonoFont,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     letterSpacing = 0.10.em
                 ),
                 color = if (isSignedIn) palette.semanticGreen else palette.textMuted
@@ -916,7 +917,7 @@ private fun LiveMiniPassportCard(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -983,7 +984,7 @@ private fun LiveMiniPassportCard(
                 text = passengerName.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = MonoFont,
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.04.em
                 ),
@@ -997,7 +998,7 @@ private fun LiveMiniPassportCard(
 }
 
 @Composable
-private fun NarrowIosFloatingPopover(
+internal fun NarrowIosFloatingPopover(
     kind: OnboardingPopoverKind,
     lang: AppLang,
     catalog: OnboardingGeoCatalog,
@@ -1010,7 +1011,7 @@ private fun NarrowIosFloatingPopover(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(17.dp)
+    val shape = RoundedCornerShape(DsRadius.md)
 
     val enCountries = remember(catalog, query, kind, lang) {
         if (kind == OnboardingPopoverKind.COUNTRY && lang == AppLang.EN) {
@@ -1081,16 +1082,16 @@ private fun NarrowIosFloatingPopover(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(DsRadius.sm))
                 .background(if (palette.isDark) Color.Black.copy(alpha = 0.34f) else palette.tonalFill)
-                .border(0.8.dp, searchBorder, RoundedCornerShape(9.dp))
+                .border(0.8.dp, searchBorder, RoundedCornerShape(DsRadius.sm))
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (query.isEmpty()) {
                 Text(
                     text = searchPlaceholder,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1102,7 +1103,7 @@ private fun NarrowIosFloatingPopover(
                 singleLine = true,
                 textStyle = TextStyle(
                     fontFamily = InterFontFamily,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     color = palette.textPrimary
                 ),
                 cursorBrush = SolidColor(palette.accent),
@@ -1160,7 +1161,7 @@ private fun NarrowIosFloatingPopover(
                                         text = section.regionLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = MonoFont,
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             letterSpacing = 0.12.em
                                         ),
                                         color = palette.textMuted,
@@ -1236,17 +1237,17 @@ private fun PopoverCountryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DsRadius.sm))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .padding(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             ),
             color = if (selected) palette.accent else palette.textPrimary,
@@ -1278,10 +1279,10 @@ private fun PopoverAirportRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(DsRadius.sm))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .padding(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1333,7 +1334,7 @@ private fun PopoverHintRow(text: String) {
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = MonoFont,
-                fontSize = 9.5.sp
+                fontSize = 10.sp
             ),
             color = palette.textMuted,
             maxLines = 1,
@@ -1397,18 +1398,18 @@ private fun OnboardingStep3Cabin(
                 LiquidThemeId.TITANIUM to Strings.t(lang, "theme.titanium"),
                 LiquidThemeId.BLUE_HOUR to Strings.t(lang, "theme.blue_hour")
             )
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)) {
                 themeEntries.chunked(2).forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                     ) {
                         row.forEach { (themeId, label) ->
                             val themePal = LiquidPalettes.of(themeId, palette.isDark)
                             val isSelected = themeId == selectedTheme
-                            OnboardingThemeCard(
-                                label = label,
-                                themePal = themePal,
+                            DsThemeOptionCard(
+                                title = label,
+                                themePalette = themePal,
                                 selected = isSelected,
                                 onClick = { onSelectTheme(themeId) },
                                 modifier = Modifier
@@ -1424,11 +1425,11 @@ private fun OnboardingStep3Cabin(
             OnboardingFieldLabel(Strings.t(lang, "onboarding.step3.seat"))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)
             ) {
-                ONBOARDING_SEAT_CODES.forEach { code ->
-                    OnboardingSelectableChip(
+                DsSeats.canonicalOrder.forEach { code ->
+                    DsChip(
                         label = Strings.t(lang, "onboarding.seat.$code"),
                         selected = selectedSeat.equals(code, ignoreCase = true),
                         mono = false,
@@ -1440,7 +1441,7 @@ private fun OnboardingStep3Cabin(
 
             // Minimal Audio Toggles (zero explanatory filler)
             OnboardingFieldLabel(Strings.t(lang, "onboarding.step3.audio"))
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpacing.sm)) {
                 OnboardingAudioToggleRow(
                     title = Strings.t(lang, "onboarding.step3.cabinAudio"),
                     checked = autoCabinAudio,
@@ -1455,15 +1456,16 @@ private fun OnboardingStep3Cabin(
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(DsSpacing.xl))
         }
 
-        Spacer(Modifier.height(8.dp))
-        OnboardingPrimaryButton(
+        Spacer(Modifier.height(DsSpacing.sm))
+        IosPrimaryButton(
             text = Strings.t(lang, "onboarding.step3.board", mapOf("seat" to selectedSeat.uppercase())),
             onClick = onBoard,
             modifier = Modifier
-                .padding(bottom = 10.dp)
+                .fillMaxWidth()
+                .padding(bottom = DsSpacing.md)
                 .testTag("onboarding_complete_btn")
         )
     }
@@ -1559,7 +1561,7 @@ private fun OnboardingLangPill(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = MonoFont,
-                fontSize = 10.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.04.em
             ),
@@ -1614,192 +1616,8 @@ private fun OnboardingFieldLabel(text: String) {
         ),
         color = palette.textMuted,
         maxLines = 1,
-        modifier = Modifier.padding(top = 15.dp, bottom = 7.dp)
+        modifier = Modifier.padding(top = DsSpacing.lg, bottom = DsSpacing.sm)
     )
-}
-
-@Composable
-private fun OnboardingMonoTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    var focused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) palette.accent.copy(alpha = 0.72f) else palette.glassBorder,
-        label = "onboardingInputBorder"
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (palette.isDark) Color.Black.copy(alpha = 0.28f) else palette.glassInput)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        if (value.isEmpty()) {
-            Text(
-                text = placeholder,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = MonoFont,
-                    fontSize = 12.5.sp
-                ),
-                color = palette.textMuted
-            )
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(
-                fontFamily = MonoFont,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textPrimary
-            ),
-            cursorBrush = SolidColor(palette.accent),
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused }
-        )
-    }
-}
-
-@Composable
-private fun OnboardingSelectableChip(
-    label: String,
-    selected: Boolean,
-    mono: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    val bg by animateColorAsState(
-        targetValue = if (selected) {
-            palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.12f)
-        } else {
-            palette.tonalFill
-        },
-        label = "obChipBg"
-    )
-    val border by animateColorAsState(
-        targetValue = if (selected) palette.accent else palette.glassBorder,
-        label = "obChipBorder"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) palette.accent else palette.textPrimary.copy(alpha = 0.84f),
-        label = "obChipText"
-    )
-
-    Box(
-        modifier = modifier
-            .height(32.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, border, CircleShape)
-            .iosPressClickable(scaleDown = 0.96f, onClick = onClick)
-            .padding(horizontal = if (mono) 13.dp else 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = if (mono) {
-                MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = MonoFont,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.05.em,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                )
-            } else {
-                MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                )
-            },
-            color = textColor,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun OnboardingThemeCard(
-    label: String,
-    themePal: LiquidGlassPalette,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(16.dp)
-    val bg by animateColorAsState(
-        targetValue = if (selected) {
-            themePal.accent.copy(alpha = if (palette.isDark) 0.14f else 0.11f)
-        } else {
-            palette.tonalFill
-        },
-        label = "obThemeBg"
-    )
-    val border by animateColorAsState(
-        targetValue = if (selected) themePal.accent else palette.glassBorder,
-        label = "obThemeBorder"
-    )
-
-    Row(
-        modifier = modifier
-            .heightIn(min = 50.dp)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, border, shape)
-            .iosPressClickable(scaleDown = 0.97f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(themePal.swatchColors))
-                .border(
-                    width = 1.dp,
-                    color = if (palette.isDark) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.14f),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = palette.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
 }
 
 @Composable
@@ -1810,7 +1628,7 @@ private fun OnboardingAudioToggleRow(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLiquidPalette.current
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(DsRadius.md)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1818,14 +1636,13 @@ private fun OnboardingAudioToggleRow(
             .background(palette.tonalFill)
             .border(0.85.dp, palette.glassBorder, shape)
             .clickable { onCheckedChange(!checked) }
-            .padding(start = 15.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = DsSpacing.lg, end = DsSpacing.md, top = DsSpacing.sm, bottom = DsSpacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium
             ),
             color = palette.textPrimary,
@@ -1836,34 +1653,6 @@ private fun OnboardingAudioToggleRow(
         IosToggleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange
-        )
-    }
-}
-
-@Composable
-private fun OnboardingPrimaryButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalLiquidPalette.current
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(CircleShape)
-            .background(palette.accent)
-            .iosPressClickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = palette.accentOnFill,
-            maxLines = 1
         )
     }
 }

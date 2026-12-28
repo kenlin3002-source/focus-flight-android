@@ -755,13 +755,13 @@ private fun DrawScope.drawWaypointsAndEndpoints(
 ) {
     val labelStyle = TextStyle(
         color = Color.White,
-        fontSize = 9.5.sp,
+        fontSize = 10.sp,
         fontFamily = MonoFont,
         fontWeight = FontWeight.Bold
     )
     val wptStyle = TextStyle(
         color = Color.White.copy(alpha = 0.72f),
-        fontSize = 8.sp,
+        fontSize = 10.sp,
         fontFamily = MonoFont
     )
     val placed = ArrayList<Offset>()
@@ -878,7 +878,7 @@ private fun DrawScope.drawLogbookNetwork(
         drawnAirports[r.destIata] = proj.project(r.destLat, r.destLon)
     }
 
-    val labelStyle = TextStyle(color = Color.White, fontSize = 8.5.sp, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold)
+    val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontFamily = MonoFont, fontWeight = FontWeight.SemiBold)
     val placed = ArrayList<Offset>()
     val minDx = 34.dp.toPx()
     val minDy = 16.dp.toPx()
@@ -907,7 +907,7 @@ private fun DrawScope.drawVisitedAirportDots(
     highlight: Color,
     dp1: Float
 ) {
-    val labelStyle = TextStyle(color = Color.White, fontSize = 9.sp, fontFamily = MonoFont, fontWeight = FontWeight.Bold)
+    val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontFamily = MonoFont, fontWeight = FontWeight.Bold)
     val placed = ArrayList<Offset>()
     val minDx = 36.dp.toPx()
     val minDy = 16.dp.toPx()

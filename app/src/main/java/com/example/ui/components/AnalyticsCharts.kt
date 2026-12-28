@@ -73,7 +73,7 @@ fun PeriodBarChart(
             Text(
                 text = sel?.let { "${it.label} · ${AviationEngine.formatDurationCompact(it.minutes)} (${it.flights})" }
                     ?: AviationEngine.formatDurationCompact(maxVal),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 11.sp),
                 color = if (sel != null) palette.accent else palette.textMuted
             )
             Text(
@@ -296,7 +296,7 @@ fun CategoryDonutChart(
                 )
                 Text(
                     text = centerTitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = palette.textMuted
                 )
             }
@@ -387,9 +387,9 @@ fun FocusScoreTrendChart(
                     .height(96.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("100", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.sp), color = palette.textMuted)
-                Text("75", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.sp), color = palette.textMuted)
-                Text("50", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.sp), color = palette.textMuted)
+                Text("100", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
+                Text("75", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
+                Text("50", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
             }
             Canvas(
                 modifier = Modifier
@@ -464,11 +464,11 @@ fun FocusScoreTrendChart(
                     .padding(start = 26.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(trend.first().label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp), color = palette.textMuted)
+                Text(trend.first().label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
                 if (trend.size >= 3) {
-                    Text(trend[trend.size / 2].label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp), color = palette.textMuted)
+                    Text(trend[trend.size / 2].label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
                 }
-                Text(trend.last().label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp), color = palette.textMuted)
+                Text(trend.last().label, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp), color = palette.textMuted)
             }
         }
 

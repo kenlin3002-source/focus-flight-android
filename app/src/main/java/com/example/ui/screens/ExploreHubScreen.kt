@@ -435,9 +435,9 @@ private fun ExploreGlobeSubView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .padding(top = LocalFocusTopBarHeight.current + 4.dp, bottom = 92.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = DsSpacing.screenGutter)
+            .padding(top = LocalFocusTopBarHeight.current + DsSpacing.xs, bottom = DsSpacing.dockClearance),
+        verticalArrangement = Arrangement.spacedBy(DsSpacing.md)
     ) {
         SubViewHeader(
             title = Strings.t(lang, "explore.globe.title"),
@@ -534,44 +534,37 @@ private fun ExploreAirportsSubView(
             selected = sortMode,
             onSelect = { sortMode = it }
         )
-        OutlinedTextField(
+        DsTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text(Strings.t(lang, "airports.search")) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedContainerColor = palette.tonalFill,
-                unfocusedContainerColor = palette.tonalFill,
-                focusedTextColor = palette.textPrimary,
-                unfocusedTextColor = palette.textPrimary
-            ),
-            modifier = Modifier.fillMaxWidth()
+            placeholder = Strings.t(lang, "airports.search"),
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) }
         )
         }
         }
 
         if (visited.isEmpty()) {
             item(key = "airports_empty") {
-            IosGlassCard {
-                Text(Strings.t(lang, "airports.empty"), style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
-            }
+                DsEmptyStateCard(
+                    icon = Icons.Rounded.Public,
+                    title = Strings.t(lang, "explore.airports.title"),
+                    subtitle = Strings.t(lang, "airports.empty")
+                )
             }
         } else if (list.isEmpty()) {
             item(key = "airports_nomatch") {
-            IosGlassCard {
-                Text(Strings.t(lang, "airports.noMatch"), style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
-            }
+                DsEmptyStateCard(
+                    icon = Icons.Rounded.SearchOff,
+                    title = Strings.t(lang, "airports.search"),
+                    subtitle = Strings.t(lang, "airports.noMatch")
+                )
             }
         } else {
             items(list, key = { it.iata }) { ap ->
                 val lastStr = remember(ap.lastVisitMs) { dateFmt.format(Instant.ofEpochMilli(ap.lastVisitMs)) }
                 val isFocused = focusedIata == ap.iata
                 IosGlassCard(
-                    cornerRadius = 20.dp,
+                    cornerRadius = DsRadius.lg,
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Row(
@@ -643,36 +636,37 @@ private fun ExploreWalletSubView(
             onBack = { vm.backFromExploreSubView() }
         )
 
-        OutlinedTextField(
+        DsTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text(Strings.t(lang, "tickets.search")) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = Color.Transparent,
-                focusedContainerColor = palette.tonalFill,
-                unfocusedContainerColor = palette.tonalFill,
-                focusedTextColor = palette.textPrimary,
-                unfocusedTextColor = palette.textPrimary
-            ),
-            modifier = Modifier.fillMaxWidth()
+            placeholder = Strings.t(lang, "tickets.search"),
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary) }
         )
 
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
         ) {
-            WalletTagChip(label = Strings.t(lang, "tickets.allTags"), selected = filterTag == null) { filterTag = null }
+            DsChip(
+                label = Strings.t(lang, "tickets.allTags"),
+                selected = filterTag == null,
+                onClick = { filterTag = null }
+            )
             ui.account.tags.forEach { t ->
-                WalletTagChip(
+                val isSel = filterTag == t.id
+                DsChip(
                     label = Strings.tagDisplayName(lang, t.id, t.name),
-                    selected = filterTag == t.id,
-                    tagId = t.id,
-                    iconKey = t.icon
-                ) { filterTag = t.id }
+                    selected = isSel,
+                    leading = {
+                        FocusTagIcon(
+                            tagId = t.id,
+                            iconKey = t.icon,
+                            tint = if (isSel) palette.accent else palette.textSecondary,
+                            size = 14.dp
+                        )
+                    },
+                    onClick = { filterTag = t.id }
+                )
             }
         }
         }
@@ -680,9 +674,11 @@ private fun ExploreWalletSubView(
 
         if (tickets.isEmpty()) {
             item(key = "wallet_empty") {
-            IosGlassCard {
-                Text(Strings.t(lang, "tickets.empty"), style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
-            }
+                DsEmptyStateCard(
+                    icon = Icons.Rounded.ConfirmationNumber,
+                    title = Strings.t(lang, "explore.wallet.title"),
+                    subtitle = Strings.t(lang, "tickets.empty")
+                )
             }
         } else {
             items(tickets, key = { it.id }) { rec ->

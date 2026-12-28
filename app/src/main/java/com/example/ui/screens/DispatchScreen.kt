@@ -165,19 +165,18 @@ fun DispatchScreen(
                         .testTag("dispatch_origin_picker")
                 )
 
-                IconButton(
-                    onClick = { if (!isOriginLocked) vm.swapOriginAndDest() },
-                    enabled = !isOriginLocked,
-                    modifier = Modifier.testTag("dispatch_swap_button")
-                ) {
-                    LiquidIconCircle(
-                        icon = if (isOriginLocked) Icons.Rounded.Lock else Icons.Rounded.SwapHoriz,
-                        size = 36.dp,
-                        iconSize = 17.dp,
-                        tint = if (isOriginLocked) palette.accent else palette.textPrimary,
-                        contentDescription = "Swap airports"
-                    )
-                }
+                LiquidIconCircle(
+                    icon = if (isOriginLocked) Icons.Rounded.Lock else Icons.Rounded.SwapHoriz,
+                    size = 36.dp,
+                    iconSize = 17.dp,
+                    tint = if (isOriginLocked) palette.accent else palette.textPrimary,
+                    contentDescription = "Swap airports",
+                    modifier = Modifier
+                        .iosPressClickable(enabled = !isOriginLocked) {
+                            if (!isOriginLocked) vm.swapOriginAndDest()
+                        }
+                        .testTag("dispatch_swap_button")
+                )
 
                 AirportPickerTile(
                     label = Strings.t(lang, "dispatch.to.label"),
@@ -388,7 +387,10 @@ fun DispatchScreen(
                 360 to "6H", 480 to "8H", 720 to "12H", 960 to "16H", 1200 to "20H"
             )
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 presets.forEach { (mins, label) ->
@@ -424,7 +426,10 @@ fun DispatchScreen(
                         color = palette.textSecondary
                     )
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         directWindowInfo.nearestShorterDirect?.let { shorter ->
@@ -495,8 +500,9 @@ fun DispatchScreen(
                 }
             } else {
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg, vertical = 2.dp)
                 ) {
                     items(d.featuredDests, key = { "${it.origin.iata}-${it.dest.iata}-${it.viaIata}-${it.missionType}" }) { feat ->
                         val isSelected = if (feat.isMilitaryMission) {
@@ -575,47 +581,31 @@ fun DispatchScreen(
                             )
                         }
                     }
-                    DropdownMenu(
+                    DsFloatingMenu(
                         expanded = showModeMenu,
-                        onDismissRequest = { showModeMenu = false },
-                        containerColor = palette.sheetBg
+                        onDismissRequest = { showModeMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.commercial"),
-                                    color = if (!isPrivate && !isAirForce) palette.accent else palette.textPrimary,
-                                    fontWeight = if (!isPrivate && !isAirForce) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.commercial"),
+                            selected = !isPrivate && !isAirForce,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.COMMERCIAL)
                             },
                             modifier = Modifier.testTag("dispatch_mode_option_commercial")
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.private"),
-                                    color = if (isPrivate) palette.accent else palette.textPrimary,
-                                    fontWeight = if (isPrivate) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.private"),
+                            selected = isPrivate,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.CHARTER_PRIVATE)
                             },
                             modifier = Modifier.testTag("dispatch_mode_option_private")
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = Strings.t(lang, "dispatch.mode.airForce"),
-                                    color = if (isAirForce) palette.accent else palette.textPrimary,
-                                    fontWeight = if (isAirForce) FontWeight.SemiBold else FontWeight.Normal
-                                )
-                            },
+                        DsFloatingMenuItem(
+                            text = Strings.t(lang, "dispatch.mode.airForce"),
+                            selected = isAirForce,
                             onClick = {
                                 showModeMenu = false
                                 vm.setOperationMode(OperationMode.AIR_FORCE)
@@ -882,7 +872,11 @@ fun DispatchScreen(
             } else {
                 // Multi-itinerary selector (Direct + 1-stop + 2-stop with layover & alliance info)
                 if (d.itineraries.size > 1 || selectedItin.stops > 0) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(d.itineraries.indices.toList()) { idx ->
                             val itn = d.itineraries[idx]
                             val active = idx == d.selectedItineraryIndex
@@ -940,7 +934,11 @@ fun DispatchScreen(
                 }
 
                 // Full operating carriers list with real logos & alliance tag
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                     items(selectedLeg.carriers) { code ->
                         val al = db.airlineByIata[code]
                         val isSel = code == d.selectedCarrierCode
@@ -1005,7 +1003,11 @@ fun DispatchScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(d.schedules.indices.toList()) { idx ->
                             val slot = d.schedules[idx]
                             val isSel = idx == d.selectedScheduleIndex
@@ -1049,26 +1051,20 @@ fun DispatchScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary
                 )
-                Spacer(Modifier.height(8.dp))
-                val seatKeys = listOf("01A", "04K", "12A", "24C", "31F")
+                Spacer(Modifier.height(DsSpacing.sm))
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier
+                    .dsFullBleedHorizontal()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = DsSpacing.lg),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm)
                 ) {
-                    seatKeys.forEach { seat ->
-                        val isSel = d.selectedSeat == seat
-                        LiquidTonalSurface(
-                            selected = isSel,
-                            cornerRadius = 999.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    DsSeats.canonicalOrder.forEach { seat ->
+                        DsChip(
+                            label = Strings.t(lang, "dispatch.seat.$seat"),
+                            selected = d.selectedSeat == seat,
                             onClick = { vm.selectSeat(seat) }
-                        ) {
-                            Text(
-                                text = Strings.t(lang, "dispatch.seat.$seat"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isSel) palette.accent else palette.textPrimary
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -1139,7 +1135,11 @@ fun DispatchScreen(
                         color = palette.textSecondary
                     )
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                         items(fleetList, key = { it.code }) { ac ->
                             val isSel = ac.code == selectedAircraft.code
                             val routeOrig = d.origin ?: selectedLeg.origin
@@ -1186,7 +1186,7 @@ fun DispatchScreen(
                                     )
                                     Text(
                                         text = lockReason ?: ac.name.substringAfter(' '),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                         color = palette.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1219,7 +1219,11 @@ fun DispatchScreen(
                         Text(Strings.t(lang, "dispatch.tag.manage"), color = palette.accent, fontSize = 12.sp)
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.dsFullBleedHorizontal(),
+                    horizontalArrangement = Arrangement.spacedBy(DsSpacing.sm),
+                    contentPadding = PaddingValues(horizontal = DsSpacing.lg)
+                ) {
                     items(ui.account.tags, key = { it.id }) { tag ->
                         val isSel = tag.id == d.selectedTagId
                         LiquidTonalSurface(
@@ -1441,7 +1445,7 @@ fun DispatchScreen(
                                     )
                                     else -> AviationEngine.AIR_FORCE_SEAT_PILOT
                                 },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1467,7 +1471,7 @@ fun DispatchScreen(
                                 } else {
                                     "On-Demand"
                                 },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1485,7 +1489,7 @@ fun DispatchScreen(
                             )
                             Text(
                                 text = "${selectedLeg.origin.tzLabel()} → ${selectedLeg.dest.tzLabel()}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 9.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont, fontSize = 10.sp),
                                 color = palette.textMuted
                             )
                         }
@@ -1507,29 +1511,16 @@ fun DispatchScreen(
 
     // Reset Location Confirmation Dialog
     if (isActiveTab && showResetLocConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetLocConfirm = false },
-            containerColor = palette.sheetBg,
-            title = { Text(Strings.t(lang, "dispatch.locked.reset"), color = palette.textPrimary) },
-            text = {
-                Text(
-                    Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to ui.account.homeBase)),
-                    color = palette.textSecondary
-                )
+        DsConfirmDialog(
+            title = Strings.t(lang, "dispatch.locked.reset"),
+            message = Strings.t(lang, "dispatch.locked.resetConfirm", mapOf("base" to ui.account.homeBase)),
+            confirmText = Strings.t(lang, "common.confirm"),
+            dismissText = Strings.t(lang, "common.cancel"),
+            onConfirm = {
+                vm.unlockLocationToHomeBase()
+                showResetLocConfirm = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.unlockLocationToHomeBase()
-                    showResetLocConfirm = false
-                }) {
-                    Text(Strings.t(lang, "common.confirm"), color = palette.accent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetLocConfirm = false }) {
-                    Text(Strings.t(lang, "common.cancel"), color = palette.textSecondary)
-                }
-            }
+            onDismiss = { showResetLocConfirm = false }
         )
     }
 
@@ -1581,46 +1572,24 @@ fun DispatchScreen(
 
     // Polite Deferred Notification Permission Rationale (only before first departure on Android 13+)
     if (isActiveTab && showNotifRationale) {
-        AlertDialog(
-            onDismissRequest = { showNotifRationale = false },
-            containerColor = palette.sheetBg,
-            title = {
-                Text(
-                    text = Strings.t(lang, "notif.rationale.title"),
-                    color = palette.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = Strings.t(lang, "notif.rationale.body"),
-                    color = palette.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showNotifRationale = false
-                        vm.markNotificationPermissionPrompted()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            vm.boardAndDepart()
-                        }
-                    }
-                ) {
-                    Text(Strings.t(lang, "notif.rationale.allow"), color = palette.accent)
+        DsConfirmDialog(
+            title = Strings.t(lang, "notif.rationale.title"),
+            message = Strings.t(lang, "notif.rationale.body"),
+            confirmText = Strings.t(lang, "notif.rationale.allow"),
+            dismissText = Strings.t(lang, "notif.rationale.skip"),
+            onConfirm = {
+                showNotifRationale = false
+                vm.markNotificationPermissionPrompted()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    vm.boardAndDepart()
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showNotifRationale = false
-                        vm.markNotificationPermissionPrompted()
-                        vm.boardAndDepart()
-                    }
-                ) {
-                    Text(Strings.t(lang, "notif.rationale.skip"), color = palette.textSecondary)
-                }
+            onDismiss = {
+                showNotifRationale = false
+                vm.markNotificationPermissionPrompted()
+                vm.boardAndDepart()
             }
         )
     }
@@ -1733,9 +1702,9 @@ private fun AirportPickerTile(
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
         selected = false,
-        cornerRadius = 20.dp,
+        cornerRadius = DsRadius.md,
         onClick = if (locked) null else onClick,
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(DsSpacing.md),
         modifier = modifier
     ) {
         Column {
@@ -1770,8 +1739,8 @@ private fun FeaturedDestCard(
     val palette = LocalLiquidPalette.current
     LiquidTonalSurface(
         selected = selected,
-        cornerRadius = 18.dp,
-        contentPadding = PaddingValues(12.dp),
+        cornerRadius = DsRadius.md,
+        contentPadding = PaddingValues(DsSpacing.md),
         onClick = onClick,
         modifier = Modifier.width(138.dp)
     ) {
@@ -1839,7 +1808,7 @@ private fun SpecMiniTile(label: String, value: String, unit: String, modifier: M
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textMuted,
                 maxLines = 1
             )
@@ -1852,7 +1821,7 @@ private fun SpecMiniTile(label: String, value: String, unit: String, modifier: M
             )
             Text(
                 text = unit,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textMuted,
                 maxLines = 1
             )

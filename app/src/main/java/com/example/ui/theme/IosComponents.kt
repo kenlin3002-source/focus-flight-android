@@ -54,7 +54,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -1279,6 +1282,120 @@ fun DsEmptyStateCard(
                     onClick = onActionClick
                 )
             }
+        }
+    }
+}
+
+/**
+ * Allows a horizontal carousel (LazyRow or horizontalScroll Row) inside an IosGlassCard
+ * to bleed cleanly to the true left/right glass edge (eliminating hard 16dp inner clipping).
+ * Pair with `contentPadding = PaddingValues(horizontal = DsSpacing.lg)` on LazyRow
+ * or `.padding(horizontal = DsSpacing.lg)` inside horizontalScroll Row so resting items
+ * stay aligned to the 16dp rail while scrolling glides past the glass border.
+ */
+fun Modifier.dsFullBleedHorizontal(horizontalInset: Dp = DsSpacing.lg): Modifier = this.layout { measurable, constraints ->
+    val insetPx = horizontalInset.roundToPx()
+    val looseMaxW = if (constraints.maxWidth == androidx.compose.ui.unit.Constraints.Infinity) {
+        constraints.maxWidth
+    } else {
+        constraints.maxWidth + insetPx * 2
+    }
+    val placeable = measurable.measure(
+        constraints.copy(
+            minWidth = (constraints.minWidth + insetPx * 2).coerceAtMost(looseMaxW),
+            maxWidth = looseMaxW
+        )
+    )
+    layout((placeable.width - insetPx * 2).coerceAtLeast(0), placeable.height) {
+        placeable.placeRelative(-insetPx, 0)
+    }
+}
+
+/**
+ * Canonical Seat 31F floating frosted-glass menu (Design System v1.1).
+ * Replaces stock Material 3 DropdownMenu with the same glass language as NarrowIosFloatingPopover.
+ */
+@Composable
+fun DsFloatingMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    minWidth: Dp = 188.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (!expanded) return
+    val palette = LocalLiquidPalette.current
+    val shape = remember { RoundedCornerShape(DsRadius.md) }
+    val rimBrush = remember(palette) {
+        Brush.verticalGradient(listOf(palette.glassRimStart, palette.glassBorder))
+    }
+
+    Popup(
+        alignment = Alignment.TopEnd,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true)
+    ) {
+        Column(
+            modifier = modifier
+                .padding(top = DsSpacing.xs)
+                .widthIn(min = minWidth, max = 260.dp)
+                .shadow(
+                    elevation = if (palette.isDark) 20.dp else 14.dp,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.62f else 0.16f),
+                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.70f else 0.20f)
+                )
+                .clip(shape)
+                .background(palette.sheetBg.copy(alpha = 0.96f))
+                .border(0.85.dp, rimBrush, shape)
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content
+        )
+    }
+}
+
+/**
+ * Canonical option row inside DsFloatingMenu (DsRadius.sm, height >= 40dp, check icon when selected).
+ */
+@Composable
+fun DsFloatingMenuItem(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalLiquidPalette.current
+    val rowShape = remember { RoundedCornerShape(DsRadius.sm) }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clip(rowShape)
+            .background(if (selected) palette.accentSoft else Color.Transparent)
+            .iosPressClickable(scaleDown = 0.97f, onClick = onClick)
+            .padding(horizontal = DsSpacing.md, vertical = DsSpacing.sm),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (selected) palette.accent else palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (selected) {
+            Spacer(Modifier.width(DsSpacing.sm))
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
